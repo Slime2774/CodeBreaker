@@ -1,3 +1,7 @@
 <Solution>
-  <Project Path="CodeBreaker.Core/CodeBreaker.Core.csproj" />
+  <Project Path="CodeBreaker.Client/CodeBreaker.Client.csproj" />
+  <Project Path="CodeBreaker.Sandbox.Worker/CodeBreaker.Sandbox.Worker.csproj" />
+  <Project Path="CodeBreaker.Sandbox/CodeBreaker.Sandbox.csproj" />
+  <Project Path="CodeBreaker.Server/CodeBreaker.Server.csproj" />
+  <Project Path="CodeBreaker.Shared/CodeBreaker.Shared.csproj" />
 </Solution>

@@ -2,7 +2,7 @@
 using System.Data;
 using System.Windows;
 
-namespace CodeBreaker.Core;
+namespace CodeBreaker.Client;
 
 /// <summary>
 /// Interaction logic for App.xaml
