@@ -1,26 +1,29 @@
-name: .NET CI
+name: .NET Build & Test
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ main, dev ]
   pull_request:
-    branches: [ "main", "master" ]
+    branches: [ main, dev ]
 
 jobs:
   build:
     runs-on: windows-latest
 
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v4
-      with:
-        dotnet-version: '10.0.x'
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
 
-    - name: Restore dependencies
-      run: dotnet restore
+      - name: Restore dependencies
+        run: dotnet restore CodeBreaker.slnx
 
-    - name: Build
-      run: dotnet build --no-restore --configuration Release
+      - name: Build solution
+        run: dotnet build CodeBreaker.slnx --configuration Release --no-restore
+
+      - name: Run tests
+        run: dotnet test CodeBreaker.slnx --configuration Release --no-build

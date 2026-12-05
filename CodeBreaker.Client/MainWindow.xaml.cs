@@ -9,7 +9,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Navigation;
 using System.Windows.Shapes;
 
-namespace CodeBreaker.Core;
+namespace CodeBreaker.Client;
 
 /// <summary>
 /// Interaction logic for MainWindow.xaml
@@ -19,6 +19,5 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        double a;
     }
 }
