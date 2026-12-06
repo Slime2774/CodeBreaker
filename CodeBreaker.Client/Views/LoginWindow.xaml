@@ -1,0 +1,86 @@
+﻿<Window x:Class="CodeBreaker.Client.Views.LoginWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="CodeBreaker — Вход в игру"
+        Height="420" Width="460"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize"
+        Background="#1E1E2E"
+        Foreground="#CDD6F4">
+    <Grid Margin="32">
+        <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="CODEBREAKER"
+                       FontSize="26"
+                       FontWeight="Bold"
+                       HorizontalAlignment="Center"
+                       Foreground="#89B4FA"
+                       Margin="0,0,0,24"/>
+
+            <TextBlock Text="Имя игрока" Margin="0,0,0,6" Foreground="#A6ADC8"/>
+            <TextBox x:Name="PlayerNameTextBox"
+                     Height="36"
+                     Padding="10,6"
+                     FontSize="14"
+                     Background="#313244"
+                     Foreground="#CDD6F4"
+                     BorderBrush="#45475A"
+                     Margin="0,0,0,16"
+                     KeyDown="PlayerNameTextBox_KeyDown"
+                     MaxLength="20"/>
+
+            <Button x:Name="CreateRoomButton"
+                    Content="Создать новую комнату"
+                    Height="40"
+                    FontSize="14"
+                    FontWeight="SemiBold"
+                    Background="#89B4FA"
+                    Foreground="#1E1E2E"
+                    BorderThickness="0"
+                    Cursor="Hand"
+                    Click="CreateRoomButton_Click"
+                    Margin="0,0,0,20"/>
+
+            <Separator Background="#45475A" Margin="0,0,0,20"/>
+
+            <TextBlock Text="Код комнаты (для подключения)" Margin="0,0,0,6" Foreground="#A6ADC8"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="130"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBox x:Name="RoomIdTextBox"
+                         Grid.Column="0"
+                         Height="36"
+                         Padding="10,6"
+                         FontSize="14"
+                         CharacterCasing="Upper"
+                         MaxLength="6"
+                         Background="#313244"
+                         Foreground="#CDD6F4"
+                         BorderBrush="#45475A"
+                         KeyDown="RoomIdTextBox_KeyDown"/>
+
+                <Button x:Name="JoinRoomButton"
+                        Grid.Column="2"
+                        Content="Войти"
+                        Height="36"
+                        FontSize="14"
+                        FontWeight="SemiBold"
+                        Background="#A6E3A1"
+                        Foreground="#1E1E2E"
+                        BorderThickness="0"
+                        Cursor="Hand"
+                        Click="JoinRoomButton_Click"
+                        IsDefault="True"/>
+            </Grid>
+
+            <TextBlock x:Name="StatusTextBlock"
+                       Margin="0,18,0,0"
+                       TextWrapping="Wrap"
+                       Foreground="#F38BA8"
+                       MinHeight="36"/>
+        </StackPanel>
+    </Grid>
+</Window>
