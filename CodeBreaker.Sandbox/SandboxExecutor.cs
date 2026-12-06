@@ -1,13 +1,16 @@
+using CodeBreaker.Sandbox.Security;
+using CodeBreaker.Shared.Contracts;
+using CodeBreaker.Shared.Models;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
-using CodeBreaker.Shared.Contracts;
-using CodeBreaker.Shared.Models;
+using CodeBreaker.Sandbox.Security;
 
 namespace CodeBreaker.Sandbox;
 
 public sealed class SandboxExecutor : ISandboxExecutor
 {
+
     private const int DefaultTimeoutMs = 3000;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -17,6 +20,19 @@ public sealed class SandboxExecutor : ISandboxExecutor
 
     public async Task<SandboxExecutionResult> ExecuteAsync(SandboxRequest request, CancellationToken ct)
     {
+
+        // === ДОБАВИТЬ ЭТОТ БЛОК В НАЧАЛО ===
+        var (isSafe, errorMessage) = AstSecurityValidator.Validate(request.PlayerCode);
+        if (!isSafe)
+        {
+            return new SandboxExecutionResult(
+                Success: false,
+                Status: "SecurityViolation",
+                Message: errorMessage!,
+                Outcomes: []);
+        }
+        // ===================================
+
         var timeoutMs = request.TimeLimitMs > 0 ? request.TimeLimitMs : DefaultTimeoutMs;
         var workerPath = ResolveWorkerExecutablePath();
 
