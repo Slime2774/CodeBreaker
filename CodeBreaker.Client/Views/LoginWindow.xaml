@@ -24,7 +24,9 @@
                      Background="#313244"
                      Foreground="#CDD6F4"
                      BorderBrush="#45475A"
-                     Margin="0,0,0,16"/>
+                     Margin="0,0,0,16"
+                     KeyDown="PlayerNameTextBox_KeyDown"
+                     MaxLength="20"/>
 
             <Button x:Name="CreateRoomButton"
                     Content="Создать новую комнату"
@@ -57,7 +59,8 @@
                          MaxLength="6"
                          Background="#313244"
                          Foreground="#CDD6F4"
-                         BorderBrush="#45475A"/>
+                         BorderBrush="#45475A"
+                         KeyDown="RoomIdTextBox_KeyDown"/>
 
                 <Button x:Name="JoinRoomButton"
                         Grid.Column="2"
@@ -69,7 +72,8 @@
                         Foreground="#1E1E2E"
                         BorderThickness="0"
                         Cursor="Hand"
-                        Click="JoinRoomButton_Click"/>
+                        Click="JoinRoomButton_Click"
+                        IsDefault="True"/>
             </Grid>
 
             <TextBlock x:Name="StatusTextBlock"

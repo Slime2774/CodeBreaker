@@ -1,8 +1,10 @@
 ﻿using System.Net.Http;
 using System.Windows;
+using System.Windows.Input;
 using CodeBreaker.Client.Services;
 using Microsoft.AspNetCore.SignalR;
 
+// === НЕ ТРОГАТЬ: пространство имён, класс и конструктор ===
 namespace CodeBreaker.Client.Views;
 
 public partial class LoginWindow : Window
@@ -15,17 +17,46 @@ public partial class LoginWindow : Window
         InitializeComponent();
         _hubClient = hubClient;
         _navigationService = navigationService;
+
+        // Автофокус на поле имени при старте
+        PlayerNameTextBox.Focus();
     }
+    // =========================================================
+
+    // --- МОЖНО МЕНЯТЬ: Обработчики нажатий клавиш (Enter) ---
+    private void PlayerNameTextBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            // Переводим фокус на поле RoomId
+            RoomIdTextBox.Focus();
+            e.Handled = true;
+        }
+    }
+
+    private void RoomIdTextBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            // Вход по Enter в поле RoomId
+            JoinRoomButton_Click(sender, e);
+            e.Handled = true;
+        }
+    }
+    // -----------------------------------------------------------
 
     private async void CreateRoomButton_Click(object sender, RoutedEventArgs e)
     {
+        // --- МОЖНО МЕНЯТЬ: своя валидация имени игрока и очистка старых ошибок ---
         var playerName = PlayerNameTextBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(playerName))
-        {
-            StatusTextBlock.Text = "Введите имя игрока.";
-            return;
-        }
 
+        if (!ValidatePlayerName(playerName))
+            return;
+
+        ClearStatus();
+        // ------------------------------------------------------------------------
+
+        // === НЕ ТРОГАТЬ: вызов хаба и переход в окно комнаты ===
         await ExecuteConnectionActionAsync(async () =>
         {
             var response = await _hubClient.CreateRoomAsync(playerName);
@@ -37,25 +68,25 @@ public partial class LoginWindow : Window
 
             _navigationService.ShowRoomWindow(response.RoomState);
         });
+        // =======================================================
     }
 
     private async void JoinRoomButton_Click(object sender, RoutedEventArgs e)
     {
+        // --- МОЖНО МЕНЯТЬ: своя валидация ника и 6-значного RoomId ---
         var playerName = PlayerNameTextBox.Text.Trim();
         var roomId = RoomIdTextBox.Text.Trim().ToUpperInvariant();
 
-        if (string.IsNullOrWhiteSpace(playerName))
-        {
-            StatusTextBlock.Text = "Введите имя игрока.";
+        if (!ValidatePlayerName(playerName))
             return;
-        }
 
-        if (string.IsNullOrWhiteSpace(roomId))
-        {
-            StatusTextBlock.Text = "Введите код комнаты.";
+        if (!ValidateRoomId(roomId))
             return;
-        }
 
+        ClearStatus();
+        // -------------------------------------------------------------
+
+        // === НЕ ТРОГАТЬ: вызов хаба и переход в окно комнаты ===
         await ExecuteConnectionActionAsync(async () =>
         {
             var response = await _hubClient.JoinRoomAsync(roomId, playerName);
@@ -67,8 +98,10 @@ public partial class LoginWindow : Window
 
             _navigationService.ShowRoomWindow(response.RoomState);
         });
+        // =======================================================
     }
 
+    // === НЕ ТРОГАТЬ СТРУКТУРУ CATCH: защита от падения при выключенном сервере ===
     private async Task ExecuteConnectionActionAsync(Func<Task> action)
     {
         SetControlsEnabled(false);
@@ -95,7 +128,56 @@ public partial class LoginWindow : Window
             SetControlsEnabled(true);
         }
     }
+    // ============================================================================
 
+    // --- МОЖНО МЕНЯТЬ: вспомогательные методы валидации и сброса ошибок ---
+
+    private bool ValidatePlayerName(string playerName)
+    {
+        if (string.IsNullOrWhiteSpace(playerName))
+        {
+            StatusTextBlock.Text = "Имя игрока не может быть пустым.";
+            return false;
+        }
+
+        if (playerName.Length < 2 || playerName.Length > 20)
+        {
+            StatusTextBlock.Text = "Имя должно быть от 2 до 20 символов.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private bool ValidateRoomId(string roomId)
+    {
+        if (string.IsNullOrWhiteSpace(roomId))
+        {
+            StatusTextBlock.Text = "Код комнаты не может быть пустым.";
+            return false;
+        }
+
+        if (roomId.Length != 6)
+        {
+            StatusTextBlock.Text = "Код комнаты должен состоять ровно из 6 символов.";
+            return false;
+        }
+
+        if (!roomId.All(char.IsLetterOrDigit))
+        {
+            StatusTextBlock.Text = "Код комнаты должен содержать только буквы и цифры.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private void ClearStatus()
+    {
+        StatusTextBlock.Text = string.Empty;
+    }
+
+    // ВОТ ТОТ САМЫЙ МЕТОД, КОТОРОГО НЕ ХВАТАЛО
     private void SetControlsEnabled(bool isEnabled)
     {
         CreateRoomButton.IsEnabled = isEnabled;
@@ -103,4 +185,5 @@ public partial class LoginWindow : Window
         PlayerNameTextBox.IsEnabled = isEnabled;
         RoomIdTextBox.IsEnabled = isEnabled;
     }
+    // ----------------------------------------------------------------------
 }
