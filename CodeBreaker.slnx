@@ -5,4 +5,5 @@
   <Project Path="CodeBreaker.Server/CodeBreaker.Server.csproj" />
   <Project Path="CodeBreaker.Shared/CodeBreaker.Shared.csproj" />
   <Project Path="CodeBreaker.TestClient/CodeBreaker.TestClient.csproj" />
+  <Project Path="CodeBreaker.Tests/CodeBreaker.Tests.csproj" />
 </Solution>
