@@ -1,84 +1,202 @@
 ﻿<Window x:Class="CodeBreaker.Client.Views.RoomWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="CodeBreaker — Комната"
-        Height="600" Width="900"
+        Title="CodeBreaker - Room" Height="700" Width="1000"
         WindowStartupLocation="CenterScreen"
-        Background="#1E1E2E"
-        Foreground="#CDD6F4">
-    <Grid Margin="20">
+        Background="#1E1E1E">
+    <!-- Темная тема по умолчанию -->
+
+    <Grid Margin="10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <!-- Шапка -->
             <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
+            <!-- Основная область (Лево + Право) -->
+            <RowDefinition Height="150"/>
+            <!-- Нижняя лента событий -->
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="#313244" CornerRadius="8" Padding="16" Margin="0,0,0,16">
+        <!-- === ВЕРХНЯЯ ШАПКА === -->
+        <Border Grid.Row="0" Background="#2D2D30" Padding="10" CornerRadius="4" Margin="0,0,0,10">
             <Grid>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="Комната: " FontSize="18" Foreground="#A6ADC8"/>
-                    <TextBlock x:Name="RoomIdTextBlock" FontSize="18" FontWeight="Bold" Foreground="#89B4FA"/>
-                    <TextBlock x:Name="LevelsInfoTextBlock" FontSize="14" Foreground="#A6ADC8" Margin="24,3,0,0"/>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Инфо о комнате -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Комната:" Foreground="Gray" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <TextBlock x:Name="RoomIdTextBlock" Text="------" Foreground="White" FontWeight="Bold" FontSize="16" VerticalAlignment="Center"/>
+                    <Button Content="📋" Width="30" Height="30" Margin="5,0,0,0" 
+                            Click="CopyRoomId_Click" ToolTip="Скопировать ID комнаты"
+                            Background="Transparent" BorderBrush="Transparent" Foreground="White"/>
+
+                    <TextBlock x:Name="LevelsInfoTextBlock" Text="Уровень: 0/0" Foreground="LightGray" 
+                               VerticalAlignment="Center" Margin="20,0,0,0"/>
                 </StackPanel>
 
-                <Button Content="Покинуть комнату"
-                        HorizontalAlignment="Right"
-                        Padding="14,6"
-                        Background="#F38BA8"
-                        Foreground="#1E1E2E"
-                        FontWeight="SemiBold"
-                        BorderThickness="0"
-                        Cursor="Hand"
-                        Click="LeaveRoomButton_Click"/>
+                <!-- Статус подключения (центр) -->
+                <TextBlock x:Name="ConnectionStatusTextBlock" Grid.Column="1" Text="Статус: Подключение..." 
+                           Foreground="Yellow" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+
+                <!-- Кнопка выхода -->
+                <Button Grid.Column="2" Content="Выйти в лобби" 
+                        Click="LeaveRoomButton_Click" 
+                        Background="#D32F2F" Foreground="White" 
+                        Padding="15,5" FontWeight="Bold"/>
             </Grid>
         </Border>
 
-        <Grid Grid.Row="1">
+        <!-- === ОСНОВНАЯ ОБЛАСТЬ (ЛЕВО + ПРАВО) === -->
+        <Grid Grid.Row="1" Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260"/>
-                <ColumnDefinition Width="16"/>
+                <ColumnDefinition Width="350"/>
+                <!-- Левая панель -->
+                <ColumnDefinition Width="10"/>
+                <!-- Отступ -->
                 <ColumnDefinition Width="*"/>
+                <!-- Правая панель (Редактор) -->
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" Background="#313244" CornerRadius="8" Padding="14">
-                <StackPanel>
-                    <TextBlock Text="ИГРОКИ В КОМНАТЕ" FontWeight="Bold" Foreground="#A6ADC8" Margin="0,0,0,12"/>
-                    <ListBox x:Name="PlayersListBox"
-                             Background="Transparent"
-                             BorderThickness="0"
-                             Foreground="#CDD6F4">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <Border Background="#45475A" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
-                                    <StackPanel>
-                                        <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="14"/>
-                                        <TextBlock FontSize="12" Foreground="#A6E3A1">
-                                            <Run Text="Уровень: "/>
-                                            <Run Text="{Binding CurrentLevel, Mode=OneWay}"/>
-                                            <Run Text=" | Попыток: "/>
-                                            <Run Text="{Binding Attempts, Mode=OneWay}"/>
-                                        </TextBlock>
-                                    </StackPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                </StackPanel>
-            </Border>
+            <!-- ЛЕВАЯ ПАНЕЛЬ: Задача + Игроки -->
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <!-- Условие задачи -->
+                    <RowDefinition Height="200"/>
+                    <!-- Список игроков -->
+                </Grid.RowDefinitions>
 
-            <Border Grid.Column="2" Background="#313244" CornerRadius="8" Padding="20">
-                <TextBlock Text="Здесь будет условие задачи и редактор кода (дорабатывается в feature/client-room-window)"
-                           VerticalAlignment="Center"
-                           HorizontalAlignment="Center"
-                           Foreground="#A6ADC8"
-                           FontSize="15"/>
+                <!-- Карточка задачи (Заглушка) -->
+                <Border Grid.Row="0" Background="#252526" Padding="15" CornerRadius="4" Margin="0,0,0,10">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="Текущая задача" Foreground="#569CD6" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
+
+                            <TextBlock Text="Описание:" Foreground="Gray" Margin="0,10,0,5"/>
+                            <TextBlock x:Name="TaskDescriptionText" Text="Загрузка условия..." 
+                                       Foreground="White" TextWrapping="Wrap" FontSize="14"/>
+
+                            <TextBlock Text="Сигнатура метода:" Foreground="Gray" Margin="0,15,0,5"/>
+                            <Border Background="#1E1E1E" Padding="5" CornerRadius="2">
+                                <TextBlock x:Name="TaskSignatureText" Text="public int Solve() { ... }" 
+                                           FontFamily="Consolas" Foreground="#CE9178"/>
+                            </Border>
+
+                            <TextBlock Text="Пример:" Foreground="Gray" Margin="0,15,0,5"/>
+                            <TextBlock Text="Вход: [1, 2]&#x0a;Выход: 3" FontFamily="Consolas" Foreground="LightGray"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
+                <!-- Список игроков -->
+                <Border Grid.Row="1" Background="#252526" Padding="10" CornerRadius="4">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="Игроки в комнате" Foreground="White" FontWeight="Bold" Margin="0,0,0,5"/>
+
+                        <ListBox x:Name="PlayersListBox" Grid.Row="1" Background="#1E1E1E" Foreground="White" 
+                                 BorderThickness="0">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Имя -->
+                                        <TextBlock Grid.Column="0" Text="{Binding Name}" Foreground="White"/>
+                                        <!-- Уровень -->
+                                        <TextBlock Grid.Column="1" Text="{Binding CurrentLevel, StringFormat='Lvl: {0}'}" 
+                                                   Foreground="#4EC9B0" Margin="10,0"/>
+                                        <!-- Попытки -->
+                                        <TextBlock Grid.Column="2" Text="{Binding Attempts, StringFormat='Att: {0}'}" 
+                                                   Foreground="Gray"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- ПРАВАЯ ПАНЕЛЬ: Редактор (Заглушка) -->
+            <Border Grid.Column="2" Background="#1E1E1E" BorderBrush="#3E3E42" BorderThickness="1" CornerRadius="4">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <!-- Вкладка -->
+                        <RowDefinition Height="*"/>
+                        <!-- Поле ввода -->
+                        <RowDefinition Height="Auto"/>
+                        <!-- Кнопка отправить -->
+                    </Grid.RowDefinitions>
+
+                    <!-- Вкладка Solution.cs -->
+                    <Border Grid.Row="0" Background="#2D2D30" Padding="10,5">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="📄 Solution.cs" Foreground="White" FontWeight="Bold"/>
+                            <TextBlock Text="(Monaco Editor будет здесь на Неделе 2)" Foreground="Gray" 
+                                       FontSize="10" VerticalAlignment="Bottom" Margin="10,0,0,2"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Многострочное поле ввода (TextBox вместо Monaco пока что) -->
+                    <TextBox x:Name="CodeEditorTextBox" Grid.Row="1" 
+                             AcceptsReturn="True" AcceptsTab="True"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                             FontFamily="Consolas" FontSize="14"
+                             Background="#1E1E1E" Foreground="#D4D4D4"
+                             BorderThickness="0" Padding="10"
+                             TextWrapping="NoWrap"
+                             Text="public class Solution&#13;&#10;{&#13;&#10;    public int Solve(int a, int b)&#13;&#10;    {&#13;&#10;        // Напиши свой код здесь&#13;&#10;        return a + b;&#13;&#10;    }&#13;&#10;}"/>
+
+                    <!-- Панель отправки -->
+                    <Border Grid.Row="2" Background="#2D2D30" Padding="10">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock Grid.Column="0" Text="Готов к отправке (Ctrl+Enter)" 
+                                       Foreground="Gray" VerticalAlignment="Center" FontStyle="Italic"/>
+
+                            <Button Grid.Column="1" Content="▶ Отправить решение" 
+                                    Click="SubmitCodeButton_Click"
+                                    Background="#0E639C" Foreground="White" 
+                                    Padding="20,8" FontWeight="Bold" FontSize="14"/>
+                        </Grid>
+                    </Border>
+                </Grid>
             </Border>
         </Grid>
 
-        <TextBlock x:Name="ConnectionStatusTextBlock"
-                   Grid.Row="2"
-                   Margin="0,12,0,0"
-                   Foreground="#A6E3A1"
-                   Text="Статус: подключено"/>
+        <!-- === НИЖНЯЯ ЛЕНТА СОБЫТИЙ === -->
+        <Border Grid.Row="2" Background="#000000" BorderBrush="#3E3E42" BorderThickness="1" CornerRadius="4">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Text="Лента событий комнаты" Foreground="Gray" 
+                           Margin="10,5" FontSize="12"/>
+
+                <ListBox x:Name="EventLogListBox" Grid.Row="1" 
+                         Background="Transparent" BorderThickness="0"
+                         Foreground="#CCCCCC" FontFamily="Consolas" FontSize="12"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <!-- События будут добавляться сюда из кода -->
+                </ListBox>
+            </Grid>
+        </Border>
     </Grid>
 </Window>
