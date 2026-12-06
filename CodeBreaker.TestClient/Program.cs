@@ -1,198 +1,217 @@
-﻿// Подключаем необходимые пространства имен для SignalR клиента и моделей
-using CodeBreaker.Shared.Contracts; // Интерфейсы IGameHubServer и IGameHubClient
-using CodeBreaker.Shared.Models; // DTO модели (RoomStateDto, PlayerDto и др.)
+﻿using CodeBreaker.Shared.Contracts; // Интерфейсы IGameHubServer, IGameHubClient
+using CodeBreaker.Shared.Models; // Модели DTO (RoomStateDto, JoinRoomResponse и т.д.)
 using Microsoft.AspNetCore.SignalR;
-using Microsoft.AspNetCore.SignalR.Client; // Библиотека SignalR-клиента для .NET
-using Microsoft.AspNetCore.SignalR.Client;
-using System; // Базовые типы Console, Exception
-using System.Threading.Tasks; // Асинхронность Task, await
+using Microsoft.AspNetCore.SignalR.Client; // Библиотека SignalR клиента
+using System; // Базовые типы (Console, Exception)
+using System.Linq; // Для LINQ методов (Select)
+using System.Threading.Tasks; // Асинхронность (Task, await)
 
-// TODO: Укажи актуальный порт из CodeBreaker.Server/Properties/launchSettings.json
-const string HubUrl = "http://localhost:5000/gamehub";
+// Точка входа в приложение (Top-level statements)
+await TestSignalRClientAsync();
 
-// Точка входа в консольное приложение
-await TestSignalRClientAsync(); // Запускаем основной асинхронный метод теста
-
-// Основной метод, содержащий всю логику тестирования хаба
+/// <summary>
+/// Основной метод тестирования SignalR хаба
+/// </summary>
 async Task TestSignalRClientAsync()
 {
-    // URL сервера (по умолчанию для локальной разработки ASP.NET Core)
-    const string serverUrl = "http://localhost:5000/gamehub"; // Адрес SignalR-хаба
+    // URL сервера (стандартный порт для ASP.NET Core при локальном запуске)
+    const string serverUrl = "http://localhost:5000/gamehub";
 
-    // Создаем три отдельных подключения для эмуляции разных игроков
-    var aliceConnection = new HubConnectionBuilder() // Строитель подключения для Alice
-        .WithUrl(serverUrl) // Указываем URL хаба
-        .WithAutomaticReconnect() // Включаем автопереподключение при разрыве связи
-        .Build(); // Собираем экземпляр HubConnection
+    Console.WriteLine($"🚀 Попытка подключения к серверу: {serverUrl}");
 
-    var bobConnection = new HubConnectionBuilder() // Строитель подключения для Bob
-        .WithUrl(serverUrl) // Тот же URL хаба
-        .WithAutomaticReconnect() // Автопереподключение
-        .Build(); // Сборка подключения
+    // === 1. СОЗДАНИЕ ПОДКЛЮЧЕНИЙ ДЛЯ 3 ИГРОКОВ ===
 
-    var charlieConnection = new HubConnectionBuilder() // Строитель подключения для Charlie
-        .WithUrl(serverUrl) // Тот же URL хаба
-        .WithAutomaticReconnect() // Автопереподключение
-        .Build(); // Сборка подключения
+    // Создаем билдер для Alice
+    var aliceConnection = new HubConnectionBuilder()
+        .WithUrl(serverUrl)
+        .WithAutomaticReconnect() // Автопереподключение при обрыве связи
+        .Build();
 
-    // === ПОДПИСКА НА СОБЫТИЯ СЕРВЕРА (IGameHubClient) ===
+    // Создаем билдер для Bob
+    var bobConnection = new HubConnectionBuilder()
+        .WithUrl(serverUrl)
+        .WithAutomaticReconnect()
+        .Build();
 
-    // Подписываем Alice на обновление состояния комнаты
-    aliceConnection.On<RoomStateDto>("RoomStateUpdated", state => // Обработчик события RoomStateUpdated
+    // Создаем билдер для Charlie
+    var charlieConnection = new HubConnectionBuilder()
+        .WithUrl(serverUrl)
+        .WithAutomaticReconnect()
+        .Build();
+
+    // === 2. ПОДПИСКА НА СОБЫТИЯ СЕРВЕРА (IGameHubClient) ===
+
+    // Alice слушает обновление состояния комнаты
+    aliceConnection.On<RoomStateDto>("RoomStateUpdated", state =>
     {
-        Console.ForegroundColor = ConsoleColor.Green; // Зеленый цвет для обновлений комнаты
-        Console.WriteLine($"[Alice] Комната {state.RoomId} обновлена. Игроков: {state.Players.Count}"); // Вывод ID комнаты и кол-ва игроков
-        foreach (var player in state.Players) // Перебор всех игроков в комнате
-        {
-            Console.WriteLine($"  - {player.Name} | Уровень: {player.CurrentLevel} | Попыток: {player.Attempts}"); // Детали по каждому игроку
-        }
-        Console.ResetColor(); // Сброс цвета консоли
+        Console.ForegroundColor = ConsoleColor.Green;
+        Console.WriteLine($"\n[Alice] 🔄 Комната обновлена. Игроков: {state.Players.Count}");
+        foreach (var p in state.Players)
+            Console.WriteLine($"   - {p.Name} (Уровень: {p.CurrentLevel})");
+        Console.ResetColor();
     });
 
-    // Подписываем Bob на уведомление о решении уровня кем-либо
-    bobConnection.On<string, int>("PlayerSolvedLevel", (playerName, levelId) => // Обработчик PlayerSolvedLevel
+    // Bob слушает уведомления о решении уровней
+    bobConnection.On<string, int>("PlayerSolvedLevel", (playerName, levelId) =>
     {
-        Console.ForegroundColor = ConsoleColor.Yellow; // Желтый цвет для уведомлений о решениях
-        Console.WriteLine($"[Bob] 🎉 Игрок '{playerName}' решил уровень {levelId}!"); // Вывод уведомления
-        Console.ResetColor(); // Сброс цвета
+        Console.ForegroundColor = ConsoleColor.Yellow;
+        Console.WriteLine($"\n[Bob] 🎉 Игрок '{playerName}' решил уровень {levelId}!");
+        Console.ResetColor();
     });
 
-    // Подписываем Charlie на обновление состояния комнаты (аналогично Alice)
-    charlieConnection.On<RoomStateDto>("RoomStateUpdated", state => // Обработчик для Charlie
+    // Charlie тоже слушает обновление комнаты (чтобы видеть, как кто-то выходит)
+    charlieConnection.On<RoomStateDto>("RoomStateUpdated", state =>
     {
-        Console.ForegroundColor = ConsoleColor.Cyan; // Голубой цвет для Charlie
-        Console.WriteLine($"[Charlie] Состав комнаты обновился: {string.Join(", ", state.Players.Select(p => p.Name))}"); // Список имен через запятую
-        Console.ResetColor(); // Сброс цвета
+        Console.ForegroundColor = ConsoleColor.Cyan;
+        Console.WriteLine($"\n[Charlie] 👥 Состав комнаты: {string.Join(", ", state.Players.Select(p => p.Name))}");
+        Console.ResetColor();
     });
 
-    // === ЗАПУСК ПОДКЛЮЧЕНИЙ ===
+    // === 3. ЗАПУСК ПОДКЛЮЧЕНИЙ ===
     try
     {
-        await aliceConnection.StartAsync(); // Установка соединения Alice с сервером
-        Console.WriteLine("✅ Alice подключена"); // Подтверждение подключения
-        await bobConnection.StartAsync(); // Установка соединения Bob
-        Console.WriteLine("✅ Bob подключен"); // Подтверждение
-        await charlieConnection.StartAsync(); // Установка соединения Charlie
-        Console.WriteLine("✅ Charlie подключен"); // Подтверждение
+        await aliceConnection.StartAsync();
+        Console.WriteLine("✅ Alice подключена");
+
+        await bobConnection.StartAsync();
+        Console.WriteLine("✅ Bob подключен");
+
+        await charlieConnection.StartAsync();
+        Console.WriteLine("✅ Charlie подключен");
     }
-    catch (Exception ex) when (ex is not HubException) // Ловим ошибки сети, но НЕ HubException
+    catch (Exception ex)
     {
-        Console.ForegroundColor = ConsoleColor.Red; // Красный для критических ошибок
-        Console.WriteLine($"❌ Ошибка подключения к серверу: {ex.Message}"); // Сервер не запущен или недоступен
-        Console.ResetColor(); // Сброс цвета
-        return; // Прерываем выполнение — без сервера тесты бессмысленны
+        Console.ForegroundColor = ConsoleColor.Red;
+        Console.WriteLine($"❌ КРИТИЧЕСКАЯ ОШИБКА: Не удалось подключиться к серверу.\n{ex.Message}");
+        Console.WriteLine("Убедитесь, что сервер запущен (CodeBreaker.Server).");
+        Console.ResetColor();
+        return; // Прерываем выполнение, если нет связи
     }
 
-    // === ПРОГОН СЦЕНАРИЯ ЧЕРЕЗ IGameHubServer ===
+    // Переменная для хранения ID комнаты
+    string? roomId = null;
 
-    // Получаем строго типизированные прокси для вызова методов сервера
-    var aliceHub = aliceConnection.CreateHubProxy<IGameHubServer>(); // Прокси для Alice
-    var bobHub = bobConnection.CreateHubProxy<IGameHubServer>(); // Прокси для Bob
-    var charlieHub = charlieConnection.CreateHubProxy<IGameHubServer>(); // Прокси для Charlie
-
-    string? roomId = null; // Переменная для хранения ID созданной комнаты
+    // === 4. ПРОГОН СЦЕНАРИЯ (С ОБРАБОТКОЙ ЗАГЛУШЕК) ===
 
     // --- Шаг 1: Alice создает комнату ---
     try
     {
-        Console.WriteLine("\n📌 Шаг 1: Alice создает комнату..."); // Маркер шага
-        var response = await aliceHub.CreateRoom("Alice"); // Вызов CreateRoom на сервере
-        if (response.Success) // Проверяем флаг успеха
+        Console.WriteLine("\n📌 Шаг 1: Alice вызывает CreateRoom...");
+
+        // Используем InvokeAsync вместо CreateHubProxy
+        // Имя метода "CreateRoom" должно совпадать с методом в GameHub на сервере
+        var response = await aliceConnection.InvokeAsync<JoinRoomResponse>("CreateRoom", "Alice");
+
+        if (response.Success)
         {
-            roomId = response.RoomState?.RoomId; // Сохраняем RoomId для последующих JoinRoom
-            Console.WriteLine($"✅ Комната создана: {roomId}"); // Успешное создание
+            roomId = response.RoomState?.RoomId;
+            Console.WriteLine($"✅ Успех! RoomId: {roomId}");
         }
         else
         {
-            Console.WriteLine($"❌ Не удалось создать комнату: {response.ErrorMessage}"); // Сервер вернул ошибку
+            Console.WriteLine($"❌ Ошибка сервера: {response.ErrorMessage}");
         }
     }
-    catch (HubException hex) // Перехватываем HubException (NotImplementedException на текущей стадии)
+    catch (HubException hex)
     {
-        Console.ForegroundColor = ConsoleColor.DarkYellow; // Темно-желтый для ожидаемых заглушек
-        Console.WriteLine($"⚠️ [ОЖИДАЕМО] CreateRoom ещё не реализован: {hex.Message}"); // Это нормально до влития dev
-        Console.ResetColor(); // Сброс цвета
+        // Это ожидаемая ошибка, пока Участник 2 не влил GameHub в dev
+        Console.ForegroundColor = ConsoleColor.DarkYellow;
+        Console.WriteLine($"⚠️ [ОЖИДАЕМО] Метод CreateRoom еще не реализован на сервере: {hex.Message}");
+        Console.ResetColor();
     }
 
     // --- Шаг 2: Bob и Charlie входят в комнату ---
-    if (roomId != null) // Входим только если комната была успешно создана
+    if (!string.IsNullOrEmpty(roomId))
     {
         try
         {
-            Console.WriteLine($"\n📌 Шаг 2: Bob входит в комнату {roomId}..."); // Маркер шага
-            var bobResponse = await bobHub.JoinRoom(roomId, "Bob"); // Bob присоединяется
-            Console.WriteLine(bobResponse.Success ? "✅ Bob вошёл" : $"❌ Bob: {bobResponse.ErrorMessage}"); // Результат входа
+            Console.WriteLine($"\n📌 Шаг 2: Bob входит в комнату {roomId}...");
+            var bobResp = await bobConnection.InvokeAsync<JoinRoomResponse>("JoinRoom", roomId, "Bob");
+            Console.WriteLine(bobResp.Success ? "✅ Bob вошел" : $"❌ Bob ошибка: {bobResp.ErrorMessage}");
 
-            Console.WriteLine($"📌 Шаг 2: Charlie входит в комнату {roomId}..."); // Маркер шага
-            var charlieResponse = await charlieHub.JoinRoom(roomId, "Charlie"); // Charlie присоединяется
-            Console.WriteLine(charlieResponse.Success ? "✅ Charlie вошёл" : $"❌ Charlie: {charlieResponse.ErrorMessage}"); // Результат входа
+            Console.WriteLine($"📌 Шаг 2: Charlie входит в комнату {roomId}...");
+            var charlieResp = await charlieConnection.InvokeAsync<JoinRoomResponse>("JoinRoom", roomId, "Charlie");
+            Console.WriteLine(charlieResp.Success ? "✅ Charlie вошел" : $"❌ Charlie ошибка: {charlieResp.ErrorMessage}");
+
+            // Даем время серверу разослать событие RoomStateUpdated
+            await Task.Delay(500);
         }
-        catch (HubException hex) // Ожидаемая заглушка
+        catch (HubException hex)
         {
-            Console.ForegroundColor = ConsoleColor.DarkYellow; // Цвет для заглушки
-            Console.WriteLine($"⚠️ [ОЖИДАЕМО] JoinRoom ещё не реализован: {hex.Message}"); // Информационное сообщение
-            Console.ResetColor(); // Сброс цвета
+            Console.ForegroundColor = ConsoleColor.DarkYellow;
+            Console.WriteLine($"⚠️ [ОЖИДАЕМО] Метод JoinRoom еще не реализован: {hex.Message}");
+            Console.ResetColor();
         }
+    }
+    else
+    {
+        Console.WriteLine("\n⏭️ Пропуск шага 2, так как комната не была создана.");
     }
 
     // --- Шаг 3: Негативные тесты ---
-    Console.WriteLine("\n📌 Шаг 3: Негативные тесты..."); // Маркер секции негативных тестов
+    Console.WriteLine("\n📌 Шаг 3: Негативные тесты...");
 
-    // Тест 3a: Вход в несуществующую комнату
+    // 3a. Вход в несуществующую комнату
     try
     {
-        var badRoomResponse = await bobHub.JoinRoom("ZZZZZZ", "TestUser"); // Пытаемся войти в фейковую комнату
-        Console.WriteLine(!badRoomResponse.Success // Проверяем что Success == false
-            ? $"✅ Корректно отклонён вход в несуществующую комнату: {badRoomResponse.ErrorMessage}" // Ожидаемое поведение
-            : "❌ БАГ: Сервер разрешил вход в несуществующую комнату!"); // Неожиданный успех
+        var badResp = await bobConnection.InvokeAsync<JoinRoomResponse>("JoinRoom", "INVALID_ID", "Hacker");
+        Console.WriteLine(!badResp.Success
+            ? $"✅ Корректный отказ: {badResp.ErrorMessage}"
+            : "❌ БАГ: Сервер пустил в несуществующую комнату!");
     }
-    catch (HubException hex) // Заглушка ещё не реализована
+    catch (HubException hex)
     {
-        Console.ForegroundColor = ConsoleColor.DarkYellow; // Цвет заглушки
-        Console.WriteLine($"⚠️ [ОЖИДАЕМО] Негативный тест (несуществующая комната): {hex.Message}"); // Info
-        Console.ResetColor(); // Сброс
+        Console.ForegroundColor = ConsoleColor.DarkYellow;
+        Console.WriteLine($"⚠️ [ОЖИДАЕМО] Негативный тест (не существующая комната): {hex.Message}");
+        Console.ResetColor();
     }
 
-    // Тест 3b: Вход с занятым именем "Alice"
-    try
+    // 3b. Вход с занятым именем (если комната создана)
+    if (!string.IsNullOrEmpty(roomId))
     {
-        var duplicateNameResponse = await charlieHub.JoinRoom(roomId ?? "FAKE", "Alice"); // Пытаемся зайти как Alice
-        Console.WriteLine(!duplicateNameResponse.Success // Проверяем отказ
-            ? $"✅ Корректно отклонено дублирующее имя 'Alice': {duplicateNameResponse.ErrorMessage}" // Ожидаемый отказ
-            : "❌ БАГ: Сервер разрешил дублирующее имя!"); // Баг если пустило
-    }
-    catch (HubException hex) // Заглушка
-    {
-        Console.ForegroundColor = ConsoleColor.DarkYellow; // Цвет заглушки
-        Console.WriteLine($"⚠️ [ОЖИДАЕМО] Негативный тест (дубликат имени): {hex.Message}"); // Info
-        Console.ResetColor(); // Сброс
+        try
+        {
+            var dupResp = await charlieConnection.InvokeAsync<JoinRoomResponse>("JoinRoom", roomId, "Alice");
+            Console.WriteLine(!dupResp.Success
+                ? $"✅ Корректный отказ (имя занято): {dupResp.ErrorMessage}"
+                : "❌ БАГ: Сервер разрешил дубликат имени!");
+        }
+        catch (HubException hex)
+        {
+            Console.ForegroundColor = ConsoleColor.DarkYellow;
+            Console.WriteLine($"⚠️ [ОЖИДАЕМО] Негативный тест (дубликат имени): {hex.Message}");
+            Console.ResetColor();
+        }
     }
 
     // --- Шаг 4: Bob покидает комнату ---
     try
     {
-        Console.WriteLine("\n📌 Шаг 4: Bob покидает комнату..."); // Маркер шага
-        await bobHub.LeaveRoom(); // Вызов LeaveRoom
-        Console.WriteLine("✅ Bob вышел из комнаты (проверьте вывод RoomStateUpdated у Alice и Charlie выше)"); // Напоминание проверить событие
-        // Даём время на доставку события RoomStateUpdated остальным клиентам
-        await Task.Delay(1000); // Ждём 1 секунду для получения broadcast-события
+        Console.WriteLine("\n📌 Шаг 4: Bob вызывает LeaveRoom...");
+        await bobConnection.InvokeAsync("LeaveRoom");
+        Console.WriteLine("✅ Bob вышел. (Проверьте консоль Alice/Charlie на обновление списка)");
+
+        // Ждем 1 секунду, чтобы увидеть событие RoomStateUpdated у других клиентов
+        await Task.Delay(1000);
     }
-    catch (HubException hex) // Заглушка
+    catch (HubException hex)
     {
-        Console.ForegroundColor = ConsoleColor.DarkYellow; // Цвет заглушки
-        Console.WriteLine($"⚠️ [ОЖИДАЕМО] LeaveRoom ещё не реализован: {hex.Message}"); // Info
-        Console.ResetColor(); // Сброс
+        Console.ForegroundColor = ConsoleColor.DarkYellow;
+        Console.WriteLine($"⚠️ [ОЖИДАЕМО] Метод LeaveRoom еще не реализован: {hex.Message}");
+        Console.ResetColor();
     }
 
-    // === ЗАВЕРШЕНИЕ ===
-    Console.WriteLine("\n🏁 Тестирование завершено. Нажмите любую клавишу для выхода..."); // Финальное сообщение
-    Console.ReadKey(true); // Ожидание нажатия клавиши чтобы окно не закрылось мгновенно
+    // === 5. ЗАВЕРШЕНИЕ ===
+    Console.WriteLine("\n🏁 Тестирование завершено.");
+    Console.WriteLine("Нажмите любую клавишу для выхода...");
+    Console.ReadKey();
 
-    // Корректное закрытие всех подключений
-    await aliceConnection.StopAsync(); // Остановка подключения Alice
-    await bobConnection.StopAsync(); // Остановка Bob
-    await charlieConnection.StopAsync(); // Остановка Charlie
-    await aliceConnection.DisposeAsync(); // Освобождение ресурсов Alice
-    await bobConnection.DisposeAsync(); // Освобождение Bob
-    await charlieConnection.DisposeAsync(); // Освобождение Charlie
+    // Корректное закрытие соединений
+    await aliceConnection.StopAsync();
+    await bobConnection.StopAsync();
+    await charlieConnection.StopAsync();
+
+    await aliceConnection.DisposeAsync();
+    await bobConnection.DisposeAsync();
+    await charlieConnection.DisposeAsync();
 }
