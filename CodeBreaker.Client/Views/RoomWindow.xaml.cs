@@ -15,6 +15,18 @@ namespace CodeBreaker.Client.Views
         // Храним текущий список игроков, чтобы отслеживать кто вошел/вышел
         private IReadOnlyList<PlayerDto> _currentPlayers = new List<PlayerDto>();
         private readonly LevelDto? _initialLevel;
+
+        private string _currentCode = """
+            public class Solution
+            {
+                public int Solve(int a, int b)
+                {
+                    // Напиши свой код здесь
+                    return a + b;
+                }
+            }
+            """;
+
         public RoomWindow(
             GameHubClient hubClient,
             INavigationService navigationService,
@@ -31,7 +43,12 @@ namespace CodeBreaker.Client.Views
             _hubClient.RoomStateUpdated += OnRoomStateUpdated;
             _hubClient.ConnectionStatusChanged += OnConnectionStatusChanged;
             // Если в GameHubClient есть событие PlayerSolvedLevel, подпишись и на него:
-            // _hubClient.PlayerSolvedLevel += OnPlayerSolvedLevel; 
+            // _hubClient.PlayerSolvedLevel += OnPlayerSolvedLevel;
+
+            // Подписка на события Monaco Editor
+            CodeEditor.CodeChanged += OnCodeChanged;
+            CodeEditor.SecurityOrBridgeError += OnEditorError;
+            CodeEditor.SetValue(_currentCode, "csharp");
 
             LogEvent("System", "Окно комнаты инициализировано.");
 
@@ -40,6 +57,16 @@ namespace CodeBreaker.Client.Views
         }
 
         // --- ОБРАБОТЧИКИ СОБЫТИЙ ---
+
+        private void OnCodeChanged(string code)
+        {
+            _currentCode = code;
+        }
+
+        private void OnEditorError(string error)
+        {
+            Dispatcher.Invoke(() => LogEvent("Monaco", error));
+        }
 
         private void OnRoomStateUpdated(RoomStateDto state)
         {
@@ -141,7 +168,7 @@ namespace CodeBreaker.Client.Views
             // ЗАГЛУШКА НА НЕДЕЛЮ 1
             // Реальная отправка кода будет на Неделе 2 через _hubClient.SubmitCodeAsync(...)
 
-            string code = CodeEditorTextBox.Text;
+            string code = _currentCode;
             if (string.IsNullOrWhiteSpace(code))
             {
                 MessageBox.Show("Поле кода пустое!", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -181,9 +208,13 @@ namespace CodeBreaker.Client.Views
 
         protected override void OnClosed(EventArgs e)
         {
-            // Отписка от событий, чтобы избежать утечек памяти
+            // Отписка от событий и освобождение WebView2, чтобы избежать утечек памяти
             _hubClient.RoomStateUpdated -= OnRoomStateUpdated;
             _hubClient.ConnectionStatusChanged -= OnConnectionStatusChanged;
+            CodeEditor.CodeChanged -= OnCodeChanged;
+            CodeEditor.SecurityOrBridgeError -= OnEditorError;
+            CodeEditor.Dispose();
+
             base.OnClosed(e);
         }
     }
