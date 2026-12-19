@@ -95,4 +95,3 @@ dotnet run --project CodeBreaker.Server -c Release
 # Запуск WPF-клиента
 dotnet run --project CodeBreaker.Client -c Release
 ```
-
