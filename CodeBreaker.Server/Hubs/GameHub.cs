@@ -10,6 +10,7 @@ namespace CodeBreaker.Server.Hubs;
 public sealed class GameHub(
     IRoomManager roomManager,
     ISandboxExecutor sandboxExecutor,
+    ILevelLoader levelLoader,
     ILogger<GameHub> logger) : Hub<IGameHubClient>, IGameHubServer
 {
     // Максимальный размер отправляемого кода в байтах UTF-8 (требование S-06: 10 КБ = 10 240 байт)
@@ -19,66 +20,56 @@ public sealed class GameHub(
     private const int DefaultTimeLimitMs = 3000;
     private const int DefaultMemoryLimitMb = 128;
 
-    // Временное число уровней до слияния с веткой feature/server-level-loader
-    private const int FallbackTotalLevels = 1;
-
     // Минимальный интервал между повторными отправками кода от одного игрока (требование S-06)
     private static readonly TimeSpan SubmitCooldown = TimeSpan.FromSeconds(2);
 
     public async Task<JoinRoomResponse> CreateRoom(string playerName)
     {
         if (string.IsNullOrWhiteSpace(playerName))
-        {
             return new JoinRoomResponse(false, "Имя игрока не может быть пустым.", null, null);
-        }
 
         // Создаём комнату и сразу добавляем в неё создателя
         var room = roomManager.CreateRoom();
         var joinResult = roomManager.JoinRoom(room.RoomId, Context.ConnectionId, playerName);
 
         if (!joinResult.Success || joinResult.Room is null || joinResult.Player is null)
-        {
             return new JoinRoomResponse(false, joinResult.ErrorMessage ?? "Не удалось создать комнату.", null, null);
-        }
 
         // Подключаем соединение к SignalR-группе комнаты и рассылаем стартовое состояние
         await Groups.AddToGroupAsync(Context.ConnectionId, room.RoomId);
 
-        var roomState = room.ToDto(totalLevels: FallbackTotalLevels);
+        var roomState = room.ToDto(levelLoader.TotalLevels);
         await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
 
-        return new JoinRoomResponse(true, null, roomState, null);
+        var currentLevel = levelLoader.GetLevelDto(joinResult.Player.CurrentLevel);
+        return new JoinRoomResponse(true, null, roomState, currentLevel);
     }
 
     public async Task<JoinRoomResponse> JoinRoom(string roomId, string playerName)
     {
         if (string.IsNullOrWhiteSpace(playerName))
-        {
             return new JoinRoomResponse(false, "Имя игрока не может быть пустым.", null, null);
-        }
 
         var joinResult = roomManager.JoinRoom(roomId, Context.ConnectionId, playerName);
 
         if (!joinResult.Success || joinResult.Room is null || joinResult.Player is null)
-        {
             return new JoinRoomResponse(false, joinResult.ErrorMessage, null, null);
-        }
 
         var room = joinResult.Room;
 
         // Добавляем игрока в группу комнаты и уведомляем всех об обновлении списка
         await Groups.AddToGroupAsync(Context.ConnectionId, room.RoomId);
 
-        var roomState = room.ToDto(totalLevels: FallbackTotalLevels);
+        var roomState = room.ToDto(levelLoader.TotalLevels);
         await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
 
-        return new JoinRoomResponse(true, null, roomState, null);
+        var currentLevel = levelLoader.GetLevelDto(joinResult.Player.CurrentLevel);
+        return new JoinRoomResponse(true, null, roomState, currentLevel);
     }
 
     public async Task LeaveRoom()
     {
         var connectionId = Context.ConnectionId;
-
         var (room, _) = roomManager.RemovePlayer(connectionId);
 
         if (room is not null)
@@ -88,7 +79,7 @@ public sealed class GameHub(
             // Если в комнате ещё остались игроки, рассылаем им обновлённый состав
             if (!room.Players.IsEmpty)
             {
-                var roomState = room.ToDto(totalLevels: FallbackTotalLevels);
+                var roomState = room.ToDto(levelLoader.TotalLevels);
                 await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
             }
         }
@@ -97,7 +88,6 @@ public sealed class GameHub(
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         var connectionId = Context.ConnectionId;
-
         var (room, _) = roomManager.RemovePlayer(connectionId);
 
         if (room is not null)
@@ -107,7 +97,7 @@ public sealed class GameHub(
             // Уведомляем оставшихся участников о выходе игрока при обрыве соединения
             if (!room.Players.IsEmpty)
             {
-                var roomState = room.ToDto(totalLevels: FallbackTotalLevels);
+                var roomState = room.ToDto(levelLoader.TotalLevels);
                 await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
             }
         }
@@ -241,7 +231,7 @@ public sealed class GameHub(
                     try
                     {
                         // Обновляем таблицу игроков в комнате (актуальное число попыток)
-                        var roomState = room.ToDto(totalLevels: FallbackTotalLevels);
+                        var roomState = room.ToDto(levelLoader.TotalLevels);
                         await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
                     }
                     catch (Exception ex)
