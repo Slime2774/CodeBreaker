@@ -1,5 +1,6 @@
 using CodeBreaker.Shared.Contracts;
 using CodeBreaker.Shared.Models;
+using CodeBreaker.Sandbox;
 using Xunit;
 
 namespace CodeBreaker.Tests.Security;
@@ -20,12 +21,7 @@ public sealed class SecurityRedTeamTests
             TimeLimitMs: timeLimitMs,
             MemoryLimitMb: memoryLimitMb);
 
-    // Подставьте вашу реальную реализацию SandboxExecutor из CodeBreaker.Sandbox
-    private static ISandboxExecutor CreateExecutor()
-    {
-        throw new NotImplementedException(
-            "Замените на создание вашего SandboxExecutor, например: new SandboxExecutor().");
-    }
+    private static ISandboxExecutor CreateExecutor() => new SandboxExecutor();
 
     [Theory]
     [InlineData("dynamic y = x; return (int)y;")]
