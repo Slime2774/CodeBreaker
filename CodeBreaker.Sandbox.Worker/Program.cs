@@ -18,26 +18,27 @@ try
     var rawJson = await Console.In.ReadToEndAsync();
     if (string.IsNullOrWhiteSpace(rawJson))
     {
-        await WriteResultAsync(protocolOut, new SandboxExecutionResult(
-            Success: false,
-            Status: "WorkerError",
-            Message: "Пустой входной поток stdin.",
-            Outcomes: []));
+        await WriteResultAsync(protocolOut, Error("WorkerError", "Пустой входной поток stdin."));
         return;
     }
 
-    var request = JsonSerializer.Deserialize<SandboxRequest>(rawJson, new JsonSerializerOptions
+    SandboxRequest? request;
+    try
     {
-        PropertyNameCaseInsensitive = true
-    });
+        request = JsonSerializer.Deserialize<SandboxRequest>(rawJson, new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true
+        });
+    }
+    catch (JsonException ex)
+    {
+        await WriteResultAsync(protocolOut, Error("ProtocolError", $"Некорректный JSON запроса: {ex.Message}"));
+        return;
+    }
 
     if (request is null)
     {
-        await WriteResultAsync(protocolOut, new SandboxExecutionResult(
-            Success: false,
-            Status: "WorkerError",
-            Message: "Не удалось десериализовать SandboxRequest.",
-            Outcomes: []));
+        await WriteResultAsync(protocolOut, Error("WorkerError", "Не удалось десериализовать SandboxRequest."));
         return;
     }
 
@@ -45,10 +46,16 @@ try
     Console.SetOut(TextWriter.Null);
     Console.SetError(TextWriter.Null);
 
-    var executionResult = CompileAndRun(request);
-
-    Console.SetOut(protocolOut);
-    Console.SetError(protocolError);
+    SandboxExecutionResult executionResult;
+    try
+    {
+        executionResult = CompileAndRun(request);
+    }
+    finally
+    {
+        Console.SetOut(protocolOut);
+        Console.SetError(protocolError);
+    }
 
     await WriteResultAsync(protocolOut, executionResult);
 }
@@ -57,11 +64,7 @@ catch (Exception ex)
     Console.SetOut(protocolOut);
     Console.SetError(protocolError);
 
-    await WriteResultAsync(protocolOut, new SandboxExecutionResult(
-        Success: false,
-        Status: "WorkerError",
-        Message: $"Внутренняя ошибка воркера: {ex.Message}",
-        Outcomes: []));
+    await WriteResultAsync(protocolOut, Error("WorkerError", $"Внутренняя ошибка воркера: {ex.GetType().Name} — {ex.Message}"));
 }
 
 static async Task WriteResultAsync(TextWriter writer, SandboxExecutionResult result)
@@ -70,6 +73,12 @@ static async Task WriteResultAsync(TextWriter writer, SandboxExecutionResult res
     await writer.WriteLineAsync(json);
     await writer.FlushAsync();
 }
+
+static SandboxExecutionResult Error(
+    string status,
+    string message,
+    IReadOnlyList<TestOutcomeDto>? outcomes = null) =>
+    new(Success: false, Status: status, Message: message, Outcomes: outcomes ?? []);
 
 static string ExtractMethodName(string signature)
 {
@@ -84,7 +93,7 @@ static string ExtractMethodName(string signature)
 static SandboxExecutionResult CompileAndRun(SandboxRequest request)
 {
     // ГЕНЕРАЦИЯ КЛАССА-ОБЁРТКИ ВОКРУГ MethodSignature
-    var wrappedCode = GenerateWrapperCode(request.PlayerCode, request.MethodSignature);
+    var (wrappedCode, lineOffset) = GenerateWrapperCode(request.PlayerCode, request.MethodSignature);
     var syntaxTree = CSharpSyntaxTree.ParseText(wrappedCode);
 
     // Гарантируем загрузку базовых сборок перед сбором ссылок для Roslyn
@@ -110,15 +119,11 @@ static SandboxExecutionResult CompileAndRun(SandboxRequest request)
 
     if (!emitResult.Success)
     {
-        var errors = emitResult.Diagnostics
+        var formattedErrors = emitResult.Diagnostics
             .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .Select(d => d.GetMessage());
+            .Select(d => FormatDiagnostic(d, lineOffset));
 
-        return new SandboxExecutionResult(
-            Success: false,
-            Status: "CompilationError",
-            Message: string.Join(Environment.NewLine, errors),
-            Outcomes: []);
+        return Error("CompilationError", string.Join(Environment.NewLine, formattedErrors));
     }
 
     peStream.Seek(0, SeekOrigin.Begin);
@@ -129,26 +134,29 @@ static SandboxExecutionResult CompileAndRun(SandboxRequest request)
         var assembly = loadContext.LoadFromStream(peStream);
         var solutionType = assembly.GetType("Solution");
         if (solutionType is null)
-        {
-            return new SandboxExecutionResult(
-                Success: false,
-                Status: "CompilationError",
-                Message: "Не найден публичный класс Solution.",
-                Outcomes: []);
-        }
+            return Error("CompilationError", "Не найден публичный класс Solution.");
 
         var methodName = ExtractMethodName(request.MethodSignature);
         var solveMethod = solutionType.GetMethod(methodName, BindingFlags.Public | BindingFlags.Instance);
         if (solveMethod is null)
+            return Error("CompilationError", $"В классе Solution не найден публичный метод {methodName}.");
+
+        object? instance;
+        try
         {
-            return new SandboxExecutionResult(
-                Success: false,
-                Status: "CompilationError",
-                Message: "В классе Solution не найден публичный метод Solve.",
-                Outcomes: []);
+            instance = Activator.CreateInstance(solutionType);
+        }
+        catch (TargetInvocationException tie) when (tie.InnerException is not null)
+        {
+            return Error(
+                "RuntimeError",
+                $"Ошибка в конструкторе Solution: {tie.InnerException.GetType().Name} — {tie.InnerException.Message}");
+        }
+        catch (Exception ex)
+        {
+            return Error("RuntimeError", $"Не удалось создать экземпляр Solution: {ex.GetType().Name} — {ex.Message}");
         }
 
-        var instance = Activator.CreateInstance(solutionType);
         var parameters = solveMethod.GetParameters();
         var outcomes = new List<TestOutcomeDto>();
 
@@ -161,7 +169,19 @@ static SandboxExecutionResult CompileAndRun(SandboxRequest request)
         {
             var (testCase, isHidden) = allTests[i];
             var (inputJson, expectedOutput) = testCase;
-            var args = BindArguments(inputJson, parameters);
+
+            object?[] args;
+            try
+            {
+                args = BindArguments(inputJson, parameters);
+            }
+            catch (Exception ex)
+            {
+                return Error(
+                    "RuntimeError",
+                    $"Не удалось сопоставить входные данные теста #{i + 1}: {ex.Message}",
+                    outcomes);
+            }
 
             object? rawOutput;
             try
@@ -170,11 +190,20 @@ static SandboxExecutionResult CompileAndRun(SandboxRequest request)
             }
             catch (TargetInvocationException tie) when (tie.InnerException is not null)
             {
-                return new SandboxExecutionResult(
-                    Success: false,
-                    Status: "RuntimeError",
-                    Message: $"Ошибка выполнения на тесте #{i + 1}: {tie.InnerException.GetType().Name} — {tie.InnerException.Message}",
-                    Outcomes: outcomes);
+                var inner = tie.InnerException;
+                var testLabel = isHidden ? $"скрытом тесте #{i + 1}" : $"тесте #{i + 1}";
+                return Error(
+                    "RuntimeError",
+                    $"Ошибка выполнения на {testLabel}: {inner.GetType().Name} — {inner.Message}",
+                    outcomes);
+            }
+            catch (Exception ex)
+            {
+                var testLabel = isHidden ? $"скрытом тесте #{i + 1}" : $"тесте #{i + 1}";
+                return Error(
+                    "RuntimeError",
+                    $"Ошибка вызова {methodName} на {testLabel}: {ex.GetType().Name} — {ex.Message}",
+                    outcomes);
             }
 
             var actualOutput = FormatOutput(rawOutput);
@@ -202,37 +231,58 @@ static SandboxExecutionResult CompileAndRun(SandboxRequest request)
     }
 }
 
+static string FormatDiagnostic(Diagnostic diagnostic, int lineOffset)
+{
+    var span = diagnostic.Location.GetLineSpan();
+    if (!span.IsValid)
+        return $"[{diagnostic.Id}] {diagnostic.GetMessage()}";
+
+    var line = Math.Max(1, span.StartLinePosition.Line + 1 - lineOffset);
+    var column = span.StartLinePosition.Character + 1;
+    return $"Строка {line}, столбец {column} [{diagnostic.Id}]: {diagnostic.GetMessage()}";
+}
+
 // ГЕНЕРАЦИЯ КЛАССА-ОБЁРТКИ ВОКРУГ MethodSignature
-static string GenerateWrapperCode(string playerCode, string methodSignature)
+static (string Code, int LineOffset) GenerateWrapperCode(string playerCode, string methodSignature)
 {
     // Если код игрока уже содержит класс Solution — используем его как есть
     if (playerCode.Contains("class Solution", StringComparison.Ordinal))
-        return playerCode;
+        return (playerCode, 0);
 
     // Извлекаем usings из кода игрока
     var lines = playerCode.Replace("\r\n", "\n").Split('\n');
-    var usings = lines.Where(l => l.TrimStart().StartsWith("using ", StringComparison.Ordinal));
-    var body = lines.Where(l => !l.TrimStart().StartsWith("using ", StringComparison.Ordinal));
+    var usings = lines.Where(l => l.TrimStart().StartsWith("using ", StringComparison.Ordinal)).ToList();
+    var body = lines.Where(l => !l.TrimStart().StartsWith("using ", StringComparison.Ordinal)).ToList();
 
     // Формируем сигнатуру метода (если в метод-сигнатуре не указан модификатор, добавляем public)
     var signature = methodSignature.Trim();
     if (!signature.StartsWith("public", StringComparison.OrdinalIgnoreCase))
         signature = "public " + signature;
 
-    return $$"""
-        using System;
-        using System.Collections.Generic;
-        using System.Linq;
-        {{string.Join(Environment.NewLine, usings)}}
+    var sb = new StringBuilder();
+    sb.AppendLine("using System;");
+    sb.AppendLine("using System.Collections.Generic;");
+    sb.AppendLine("using System.Linq;");
 
-        public class Solution
-        {
-            {{signature}}
-            {
-                {{string.Join(Environment.NewLine, body)}}
-            }
-        }
-        """;
+    foreach (var u in usings)
+        sb.AppendLine(u);
+
+    sb.AppendLine();
+    sb.AppendLine("public class Solution");
+    sb.AppendLine("{");
+    sb.AppendLine($"    {signature}");
+    sb.AppendLine("    {");
+
+    // 3 стандартных using + добавленные using + пустая строка + class Solution + { + signature + {
+    var lineOffset = 3 + usings.Count + 5;
+
+    foreach (var b in body)
+        sb.AppendLine($"        {b}");
+
+    sb.AppendLine("    }");
+    sb.AppendLine("}");
+
+    return (sb.ToString(), lineOffset);
 }
 
 static object?[] BindArguments(string jsonInput, ParameterInfo[] parameters)
