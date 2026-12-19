@@ -166,11 +166,27 @@ public sealed class GameHub(
                     $"Подождите {remainingSeconds:F1} сек. перед следующей отправкой.");
             }
 
+            // Загружаем реальный уровень и тесты из LevelLoader
+            var levelConfig = levelLoader.GetLevelConfig(player.CurrentLevel);
+            if (levelConfig is null)
+            {
+                return Reject("LevelNotFound", $"Уровень {player.CurrentLevel} не найден.");
+            }
+
             // Фиксируем момент отправки до старта песочницы, чтобы нельзя было спамить её при ошибках воркера
             player.LastSubmitTime = now;
 
-            // TODO(feature/server-level-loader): заменить заглушку загрузкой реального уровня из LevelLoader
-            var request = BuildSandboxRequest(code, player.CurrentLevel);
+            var request = new SandboxRequest(
+                PlayerCode: code,
+                MethodSignature: levelConfig.MethodSignature,
+                SampleTests: levelConfig.SampleTests
+                    .Select(t => new TestCaseDto(t.InputJson, t.ExpectedOutputJson))
+                    .ToList(),
+                HiddenTests: levelConfig.HiddenTests
+                    .Select(t => new TestCaseDto(t.InputJson, t.ExpectedOutputJson))
+                    .ToList(),
+                TimeLimitMs: levelConfig.TimeLimitMs > 0 ? levelConfig.TimeLimitMs : DefaultTimeLimitMs,
+                MemoryLimitMb: levelConfig.MemoryLimitMb > 0 ? levelConfig.MemoryLimitMb : DefaultMemoryLimitMb);
 
             // 8. Вызываем песочницу (AST-валидация уже выполняется внутри SandboxExecutor.ExecuteAsync)
             SandboxExecutionResult executionResult;
@@ -216,21 +232,47 @@ public sealed class GameHub(
 
             // Проверяем, не покинул ли игрок комнату за время работы воркера
             var stillInRoom = room.Players.ContainsKey(connectionId);
+            LevelDto? nextLevel = null;
 
             if (!isInfrastructureError && !isLevelNotConfigured && stillInRoom)
             {
                 player.Attempts++;
 
-                // TODO(feature/server-progress-broadcast):
-                // здесь Участник 3 обрабатывает executionResult.Success:
-                // инкремент CurrentLevel / выставление IsFinished, формирование nextLevel
-                // и рассылка Clients.Group(room.RoomId).PlayerSolvedLevel(player.Name, solvedLevel).
+                if (executionResult.Success)
+                {
+                    var solvedLevel = player.CurrentLevel;
+
+                    if (solvedLevel >= levelLoader.TotalLevels)
+                    {
+                        player.IsFinished = true;
+                    }
+                    else
+                    {
+                        player.CurrentLevel++;
+                        nextLevel = levelLoader.GetLevelDto(player.CurrentLevel);
+                    }
+
+                    if (!Context.ConnectionAborted.IsCancellationRequested)
+                    {
+                        try
+                        {
+                            await Clients.Group(room.RoomId).PlayerSolvedLevel(player.Name, solvedLevel);
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogWarning(
+                                ex,
+                                "Не удалось разослать PlayerSolvedLevel для комнаты {RoomId}.",
+                                room.RoomId);
+                        }
+                    }
+                }
 
                 if (!Context.ConnectionAborted.IsCancellationRequested)
                 {
                     try
                     {
-                        // Обновляем таблицу игроков в комнате (актуальное число попыток)
+                        // Обновляем таблицу игроков в комнате (актуальное число попыток и уровень)
                         var roomState = room.ToDto(levelLoader.TotalLevels);
                         await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
                     }
@@ -251,7 +293,7 @@ public sealed class GameHub(
                 Status: executionResult.Status,
                 Message: executionResult.Message,
                 Outcomes: SanitizeOutcomes(executionResult.Outcomes),
-                NextLevel: null,
+                NextLevel: nextLevel,
                 GameCompleted: player.IsFinished);
         }
         finally
@@ -259,19 +301,6 @@ public sealed class GameHub(
             // Гарантированно освобождаем блокировку при любом исходе (успех, отказ, отмена, исключение)
             player.SubmitLock.Release();
         }
-    }
-
-    // Временная сборка запроса к песочнице до подключения загрузчика уровней из levels.json
-    private static SandboxRequest BuildSandboxRequest(string code, int levelId)
-    {
-        _ = levelId;
-        return new SandboxRequest(
-            PlayerCode: code,
-            MethodSignature: string.Empty,
-            SampleTests: [],
-            HiddenTests: [],
-            TimeLimitMs: DefaultTimeLimitMs,
-            MemoryLimitMb: DefaultMemoryLimitMb);
     }
 
     // Маскирует вход, фактический вывод и ожидание для закрытых тестов (IsHidden == true)
