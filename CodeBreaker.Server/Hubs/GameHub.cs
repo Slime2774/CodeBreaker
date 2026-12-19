@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using CodeBreaker.Server.Services;
 using CodeBreaker.Shared.Contracts;
@@ -26,17 +27,33 @@ public sealed class GameHub(
     public async Task<JoinRoomResponse> CreateRoom(string playerName)
     {
         if (string.IsNullOrWhiteSpace(playerName))
+        {
+            logger.LogWarning("CreateRoom отклонён: пустое имя игрока (ConnectionId={ConnectionId}).", Context.ConnectionId);
             return new JoinRoomResponse(false, "Имя игрока не может быть пустым.", null, null);
+        }
 
         // Создаём комнату и сразу добавляем в неё создателя
         var room = roomManager.CreateRoom();
         var joinResult = roomManager.JoinRoom(room.RoomId, Context.ConnectionId, playerName);
 
         if (!joinResult.Success || joinResult.Room is null || joinResult.Player is null)
+        {
+            logger.LogWarning(
+                "CreateRoom не удался для {PlayerName} (ConnectionId={ConnectionId}): {Error}",
+                playerName,
+                Context.ConnectionId,
+                joinResult.ErrorMessage);
             return new JoinRoomResponse(false, joinResult.ErrorMessage ?? "Не удалось создать комнату.", null, null);
+        }
 
         // Подключаем соединение к SignalR-группе комнаты и рассылаем стартовое состояние
         await Groups.AddToGroupAsync(Context.ConnectionId, room.RoomId);
+
+        logger.LogInformation(
+            "Сессия создана: комната {RoomId}, создатель {PlayerName} (ConnectionId={ConnectionId}).",
+            room.RoomId,
+            joinResult.Player.Name,
+            Context.ConnectionId);
 
         var roomState = room.ToDto(levelLoader.TotalLevels);
         await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
@@ -48,17 +65,35 @@ public sealed class GameHub(
     public async Task<JoinRoomResponse> JoinRoom(string roomId, string playerName)
     {
         if (string.IsNullOrWhiteSpace(playerName))
+        {
+            logger.LogWarning("JoinRoom отклонён: пустое имя игрока (RoomId={RoomId}, ConnectionId={ConnectionId}).", roomId, Context.ConnectionId);
             return new JoinRoomResponse(false, "Имя игрока не может быть пустым.", null, null);
+        }
 
         var joinResult = roomManager.JoinRoom(roomId, Context.ConnectionId, playerName);
 
         if (!joinResult.Success || joinResult.Room is null || joinResult.Player is null)
+        {
+            logger.LogWarning(
+                "JoinRoom отклонён: комната {RoomId}, игрок {PlayerName} (ConnectionId={ConnectionId}), причина: {Error}",
+                roomId,
+                playerName,
+                Context.ConnectionId,
+                joinResult.ErrorMessage);
             return new JoinRoomResponse(false, joinResult.ErrorMessage, null, null);
+        }
 
         var room = joinResult.Room;
 
         // Добавляем игрока в группу комнаты и уведомляем всех об обновлении списка
         await Groups.AddToGroupAsync(Context.ConnectionId, room.RoomId);
+
+        logger.LogInformation(
+            "Игрок вошёл в комнату: {PlayerName} -> {RoomId} (ConnectionId={ConnectionId}, игроков={PlayerCount}).",
+            joinResult.Player.Name,
+            room.RoomId,
+            Context.ConnectionId,
+            room.Players.Count);
 
         var roomState = room.ToDto(levelLoader.TotalLevels);
         await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
@@ -70,11 +105,18 @@ public sealed class GameHub(
     public async Task LeaveRoom()
     {
         var connectionId = Context.ConnectionId;
-        var (room, _) = roomManager.RemovePlayer(connectionId);
+        var (room, removedPlayer) = roomManager.RemovePlayer(connectionId);
 
         if (room is not null)
         {
             await Groups.RemoveFromGroupAsync(connectionId, room.RoomId);
+
+            logger.LogInformation(
+                "Игрок покинул комнату: {PlayerName} <- {RoomId} (ConnectionId={ConnectionId}, осталось={RemainingCount}).",
+                removedPlayer?.Name ?? "unknown",
+                room.RoomId,
+                connectionId,
+                room.Players.Count);
 
             // Если в комнате ещё остались игроки, рассылаем им обновлённый состав
             if (!room.Players.IsEmpty)
@@ -82,23 +124,50 @@ public sealed class GameHub(
                 var roomState = room.ToDto(levelLoader.TotalLevels);
                 await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
             }
+            else
+            {
+                logger.LogInformation("Комната {RoomId} опустела и удалена.", room.RoomId);
+            }
         }
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         var connectionId = Context.ConnectionId;
-        var (room, _) = roomManager.RemovePlayer(connectionId);
+        var (room, removedPlayer) = roomManager.RemovePlayer(connectionId);
 
         if (room is not null)
         {
             await Groups.RemoveFromGroupAsync(connectionId, room.RoomId);
+
+            if (exception is null)
+            {
+                logger.LogInformation(
+                    "Отключение игрока: {PlayerName} <- {RoomId} (ConnectionId={ConnectionId}, осталось={RemainingCount}).",
+                    removedPlayer?.Name ?? "unknown",
+                    room.RoomId,
+                    connectionId,
+                    room.Players.Count);
+            }
+            else
+            {
+                logger.LogWarning(
+                    exception,
+                    "Аварийное отключение игрока: {PlayerName} <- {RoomId} (ConnectionId={ConnectionId}).",
+                    removedPlayer?.Name ?? "unknown",
+                    room.RoomId,
+                    connectionId);
+            }
 
             // Уведомляем оставшихся участников о выходе игрока при обрыве соединения
             if (!room.Players.IsEmpty)
             {
                 var roomState = room.ToDto(levelLoader.TotalLevels);
                 await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
+            }
+            else
+            {
+                logger.LogInformation("Комната {RoomId} опустела после отключения и удалена.", room.RoomId);
             }
         }
 
@@ -113,6 +182,7 @@ public sealed class GameHub(
         var (room, player) = roomManager.GetByConnectionId(connectionId);
         if (room is null || player is null)
         {
+            logger.LogWarning("SubmitCode отклонён: ConnectionId={ConnectionId} не состоит в комнате.", connectionId);
             return Reject("NotInRoom", "Вы не находитесь в комнате.");
         }
 
@@ -126,6 +196,13 @@ public sealed class GameHub(
         var codeSizeBytes = Encoding.UTF8.GetByteCount(code);
         if (codeSizeBytes > MaxCodeSizeBytes)
         {
+            logger.LogWarning(
+                "Лимит размера кода превышен: игрок {PlayerName}, комната {RoomId}, размер={CodeSizeBytes} байт (лимит={MaxBytes}).",
+                player.Name,
+                room.RoomId,
+                codeSizeBytes,
+                MaxCodeSizeBytes);
+
             return Reject(
                 "CodeTooLarge",
                 $"Размер кода превышает лимит {MaxCodeSizeBytes / 1024} КБ ({codeSizeBytes} байт).");
@@ -135,6 +212,11 @@ public sealed class GameHub(
         // Важно: SubmitLock не утилизируется в RoomManager.RemovePlayer, чтобы не получить ObjectDisposedException в finally.
         if (!player.SubmitLock.Wait(0))
         {
+            logger.LogDebug(
+                "Параллельная отправка отклонена: игрок {PlayerName}, комната {RoomId}.",
+                player.Name,
+                room.RoomId);
+
             return Reject(
                 "SubmissionInProgress",
                 "Предыдущая отправка ещё проверяется. Дождитесь результата.");
@@ -160,6 +242,12 @@ public sealed class GameHub(
             if (elapsed < SubmitCooldown)
             {
                 var remainingSeconds = Math.Max(0.1, (SubmitCooldown - elapsed).TotalSeconds);
+                logger.LogInformation(
+                    "Сработал кулдаун: игрок {PlayerName}, комната {RoomId}, осталось={RemainingSeconds:F1}с.",
+                    player.Name,
+                    room.RoomId,
+                    remainingSeconds);
+
                 // Статус "Cooldown" закреплён в разделе 5 ТЗ
                 return Reject(
                     "Cooldown",
@@ -170,6 +258,11 @@ public sealed class GameHub(
             var levelConfig = levelLoader.GetLevelConfig(player.CurrentLevel);
             if (levelConfig is null)
             {
+                logger.LogError(
+                    "Уровень не найден: LevelId={LevelId}, игрок {PlayerName}, комната {RoomId}.",
+                    player.CurrentLevel,
+                    player.Name,
+                    room.RoomId);
                 return Reject("LevelNotFound", $"Уровень {player.CurrentLevel} не найден.");
             }
 
@@ -189,6 +282,7 @@ public sealed class GameHub(
                 MemoryLimitMb: levelConfig.MemoryLimitMb > 0 ? levelConfig.MemoryLimitMb : DefaultMemoryLimitMb);
 
             // 8. Вызываем песочницу (AST-валидация уже выполняется внутри SandboxExecutor.ExecuteAsync)
+            var stopwatch = Stopwatch.StartNew();
             SandboxExecutionResult executionResult;
             try
             {
@@ -197,18 +291,52 @@ public sealed class GameHub(
             }
             catch (OperationCanceledException) when (Context.ConnectionAborted.IsCancellationRequested)
             {
+                stopwatch.Stop();
+                logger.LogInformation(
+                    "Проверка отменена из-за отключения клиента: игрок {PlayerName}, комната {RoomId}, уровень {Level}, время={ElapsedMs}мс.",
+                    player.Name,
+                    room.RoomId,
+                    player.CurrentLevel,
+                    stopwatch.ElapsedMilliseconds);
                 return Reject("Cancelled", "Проверка прервана из-за отключения клиента.");
             }
             catch (Exception ex)
             {
+                stopwatch.Stop();
                 logger.LogError(
                     ex,
-                    "Ошибка при вызове ISandboxExecutor для игрока {PlayerName} (комната {RoomId}, уровень {Level}).",
+                    "Ошибка при вызове ISandboxExecutor для игрока {PlayerName} (комната {RoomId}, уровень {Level}, время={ElapsedMs}мс).",
                     player.Name,
                     room.RoomId,
-                    player.CurrentLevel);
+                    player.CurrentLevel,
+                    stopwatch.ElapsedMilliseconds);
 
                 return Reject("InternalError", "Внутренняя ошибка сервера при проверке решения.");
+            }
+            stopwatch.Stop();
+
+            if (executionResult.Status == "SecurityViolation")
+            {
+                logger.LogWarning(
+                    "Нарушение безопасности (SecurityViolation): игрок {PlayerName}, комната {RoomId}, уровень {Level}, размер={CodeSizeBytes} байт, время={ElapsedMs}мс, причина={Message}",
+                    player.Name,
+                    room.RoomId,
+                    player.CurrentLevel,
+                    codeSizeBytes,
+                    stopwatch.ElapsedMilliseconds,
+                    executionResult.Message);
+            }
+            else
+            {
+                logger.LogInformation(
+                    "Проверка завершена: игрок {PlayerName}, комната {RoomId}, уровень {Level}, статус={Status}, успех={Success}, размер={CodeSizeBytes} байт, время={ElapsedMs}мс.",
+                    player.Name,
+                    room.RoomId,
+                    player.CurrentLevel,
+                    executionResult.Status,
+                    executionResult.Success,
+                    codeSizeBytes,
+                    stopwatch.ElapsedMilliseconds);
             }
 
             // 9. Защита от ложного Accepted на пустом списке тестов (в воркере outcomes.All(...) на пустом списке возвращает true)
@@ -245,11 +373,22 @@ public sealed class GameHub(
                     if (solvedLevel >= levelLoader.TotalLevels)
                     {
                         player.IsFinished = true;
+                        logger.LogInformation(
+                            "Игрок прошёл все уровни: {PlayerName}, комната {RoomId}, попыток={Attempts}.",
+                            player.Name,
+                            room.RoomId,
+                            player.Attempts);
                     }
                     else
                     {
                         player.CurrentLevel++;
                         nextLevel = levelLoader.GetLevelDto(player.CurrentLevel);
+                        logger.LogInformation(
+                            "Повышение уровня: {PlayerName}, комната {RoomId}, решён={SolvedLevel} -> следующий={NextLevel}.",
+                            player.Name,
+                            room.RoomId,
+                            solvedLevel,
+                            player.CurrentLevel);
                     }
 
                     if (!Context.ConnectionAborted.IsCancellationRequested)

@@ -1,0 +1,160 @@
+﻿using System.Security.Claims;
+using CodeBreaker.Server.Hubs;
+using CodeBreaker.Server.Models;
+using CodeBreaker.Server.Services;
+using CodeBreaker.Shared.Contracts;
+using CodeBreaker.Shared.Models;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace CodeBreaker.Tests;
+
+public sealed class GameHubCooldownTests
+{
+    [Fact]
+    public async Task SubmitCode_WithinCooldown_ReturnsCooldownStatus()
+    {
+        var roomManager = new RoomManager();
+        var room = roomManager.CreateRoom();
+        var (_, _, _, player) = roomManager.JoinRoom(room.RoomId, "conn-1", "Alice");
+        player!.LastSubmitTime = DateTime.UtcNow;
+
+        var hub = CreateHub(roomManager, new FakeSandboxExecutor());
+        var result = await hub.SubmitCode("public class Solution { public int Solve(int a, int b) => a + b; }");
+
+        Assert.False(result.Success);
+        Assert.Equal("Cooldown", result.Status);
+    }
+
+    [Fact]
+    public async Task SubmitCode_AfterCooldownElapsed_ExecutesSandbox()
+    {
+        var roomManager = new RoomManager();
+        var room = roomManager.CreateRoom();
+        var (_, _, _, player) = roomManager.JoinRoom(room.RoomId, "conn-1", "Alice");
+        player!.LastSubmitTime = DateTime.UtcNow - TimeSpan.FromSeconds(3);
+
+        var sandbox = new FakeSandboxExecutor();
+        var hub = CreateHub(roomManager, sandbox);
+
+        var result = await hub.SubmitCode("public class Solution { public int Solve(int a, int b) => a + b; }");
+
+        Assert.True(sandbox.Called);
+        Assert.True(result.Success);
+        Assert.Equal("Accepted", result.Status);
+        Assert.Equal(1, player.Attempts);
+    }
+
+    [Fact]
+    public async Task SubmitCode_ExceedsMaxCodeSize_ReturnsCodeTooLarge()
+    {
+        var roomManager = new RoomManager();
+        var room = roomManager.CreateRoom();
+        roomManager.JoinRoom(room.RoomId, "conn-1", "Alice");
+
+        var sandbox = new FakeSandboxExecutor();
+        var hub = CreateHub(roomManager, sandbox);
+
+        var oversizedCode = new string('a', 10 * 1024 + 1);
+        var result = await hub.SubmitCode(oversizedCode);
+
+        Assert.False(sandbox.Called);
+        Assert.False(result.Success);
+        Assert.Equal("CodeTooLarge", result.Status);
+    }
+
+    private static GameHub CreateHub(IRoomManager roomManager, ISandboxExecutor sandboxExecutor)
+    {
+        var hub = new GameHub(
+            roomManager,
+            sandboxExecutor,
+            new FakeLevelLoader(),
+            NullLogger<GameHub>.Instance)
+        {
+            Context = new FakeHubCallerContext("conn-1"),
+            Clients = new FakeHubCallerClients(),
+            Groups = new FakeGroupManager()
+        };
+
+        return hub;
+    }
+
+    private sealed class FakeSandboxExecutor : ISandboxExecutor
+    {
+        public bool Called { get; private set; }
+
+        public Task<SandboxExecutionResult> ExecuteAsync(SandboxRequest request, CancellationToken ct)
+        {
+            Called = true;
+            return Task.FromResult(new SandboxExecutionResult(
+                Success: true,
+                Status: "Accepted",
+                Message: "Все тесты пройдены.",
+                Outcomes: [new TestOutcomeDto(0, true, false, "[1,2]", "3", "3")]));
+        }
+    }
+
+    private sealed class FakeLevelLoader : ILevelLoader
+    {
+        private static readonly LevelConfig Level1 = new()
+        {
+            LevelId = 1,
+            Title = "Test Level",
+            Description = "Desc",
+            MethodSignature = "int Solve(int a, int b)",
+            StarterCode = "",
+            SampleTests = [new LevelTestCase { InputJson = "[1,2]", ExpectedOutputJson = "3" }],
+            HiddenTests = []
+        };
+
+        public int TotalLevels => 1;
+        public IReadOnlyList<LevelConfig> Levels => [Level1];
+        public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public LevelConfig? GetLevelConfig(int levelId) => levelId == 1 ? Level1 : null;
+        public LevelDto? GetLevelDto(int levelId) => levelId == 1 ? Level1.ToDto() : null;
+    }
+
+    private sealed class FakeHubCallerContext(string connectionId) : HubCallerContext
+    {
+        public override string ConnectionId => connectionId;
+        public override string? UserIdentifier => null;
+        public override ClaimsPrincipal? User => null;
+        public override IDictionary<object, object?> Items { get; } = new Dictionary<object, object?>();
+        public override IFeatureCollection Features { get; } = new FeatureCollection();
+        public override CancellationToken ConnectionAborted => CancellationToken.None;
+        public override void Abort() { }
+    }
+
+    private sealed class FakeHubCallerClients : IHubCallerClients<IGameHubClient>
+    {
+        private static readonly IGameHubClient NoOp = new NoOpClient();
+        public IGameHubClient All => NoOp;
+        public IGameHubClient AllExcept(IReadOnlyList<string> excludedConnectionIds) => NoOp;
+        public IGameHubClient Caller => NoOp;
+        public IGameHubClient Client(string connectionId) => NoOp;
+        public IGameHubClient Clients(IReadOnlyList<string> connectionIds) => NoOp;
+        public IGameHubClient Group(string groupName) => NoOp;
+        public IGameHubClient GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => NoOp;
+        public IGameHubClient Groups(IReadOnlyList<string> groupNames) => NoOp;
+        public IGameHubClient Others => NoOp;
+        public IGameHubClient OthersInGroup(string groupName) => NoOp;
+        public IGameHubClient User(string userId) => NoOp;
+        public IGameHubClient Users(IReadOnlyList<string> userIds) => NoOp;
+    }
+
+    private sealed class NoOpClient : IGameHubClient
+    {
+        public Task RoomStateUpdated(RoomStateDto state) => Task.CompletedTask;
+        public Task PlayerSolvedLevel(string playerName, int levelId) => Task.CompletedTask;
+    }
+
+    private sealed class FakeGroupManager : IGroupManager
+    {
+        public Task AddToGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+        public Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+    }
+}
