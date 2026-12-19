@@ -14,10 +14,10 @@ namespace CodeBreaker.Client.Views
         private readonly GameHubClient _hubClient;
         private readonly INavigationService _navigationService;
 
-        // Храним текущий список игроков, чтобы отслеживать кто вошел/вышел
         private IReadOnlyList<PlayerDto> _currentPlayers = new List<PlayerDto>();
         private LevelDto? _currentLevel;
         private bool _isSubmitting;
+        private bool _resultsShown;
 
         private string _currentCode = """
             public class Solution
@@ -41,22 +41,18 @@ namespace CodeBreaker.Client.Views
             _hubClient = hubClient;
             _navigationService = navigationService;
 
-            // Подписка на события хаба
             _hubClient.RoomStateUpdated += OnRoomStateUpdated;
             _hubClient.PlayerSolvedLevel += OnPlayerSolvedLevel;
             _hubClient.ConnectionStatusChanged += OnConnectionStatusChanged;
 
-            // Подписка на события Monaco Editor
             CodeEditor.CodeChanged += OnCodeChanged;
             CodeEditor.SecurityOrBridgeError += OnEditorError;
             CodeEditor.SubmitRequested += OnEditorSubmitRequested;
 
-            // Сразу выставляем актуальный статус соединения (событие сработало ещё в LoginWindow)
             ApplyConnectionStatus(_hubClient.IsConnected ? "Подключено к серверу." : "Подключение...");
 
             LogEvent("System", "Окно комнаты инициализировано.");
 
-            // Применяем начальное состояние и первый уровень
             ApplyRoomState(initialState);
 
             if (initialLevel is not null)
@@ -94,7 +90,19 @@ namespace CodeBreaker.Client.Views
         private void OnPlayerSolvedLevel(string playerName, int levelId)
         {
             Dispatcher.Invoke(() =>
-                LogEvent("Game", $"🎉 Игрок '{playerName}' прошёл уровень {levelId}!"));
+            {
+                var totalLevels = _currentPlayers.Count == 0 && _currentLevel is not null
+                    ? _currentLevel.LevelId
+                    : FindTotalLevels();
+
+                LogEvent("Game", $"🎉 Игрок '{playerName}' прошёл уровень {levelId}!");
+
+                if (totalLevels > 0 && levelId >= totalLevels)
+                {
+                    LogEvent("Game", $"🏆 Игрок '{playerName}' победил в матче!");
+                    ShowResultsOverlay(_currentPlayers, winnerName: playerName);
+                }
+            });
         }
 
         private void OnConnectionStatusChanged(string status)
@@ -107,6 +115,19 @@ namespace CodeBreaker.Client.Views
         }
 
         // --- ЛОГИКА ИНТЕРФЕЙСА ---
+
+        private int FindTotalLevels()
+        {
+            // Надёжнее всего взять из заголовка/последнего уровня,
+            // но у нас есть LevelsInfoTextBlock "Всего уровней: N"
+            if (LevelsInfoTextBlock.Text.StartsWith("Всего уровней:", StringComparison.Ordinal)
+                && int.TryParse(LevelsInfoTextBlock.Text.Replace("Всего уровней:", "").Trim(), out var total))
+            {
+                return total;
+            }
+
+            return 0;
+        }
 
         private void ApplyConnectionStatus(string status)
         {
@@ -132,6 +153,12 @@ namespace CodeBreaker.Client.Views
             DetectPlayerChanges(state.Players);
 
             _currentPlayers = state.Players;
+
+            // Если все игроки в комнате завершили игру — показываем итоговый экран
+            if (state.Players.Count > 0 && state.Players.All(p => p.IsFinished))
+            {
+                ShowResultsOverlay(state.Players);
+            }
         }
 
         private void ApplyLevel(LevelDto level)
@@ -205,6 +232,50 @@ namespace CodeBreaker.Client.Views
 
             if (EventLogListBox.Items.Count > 0)
                 EventLogListBox.ScrollIntoView(EventLogListBox.Items[EventLogListBox.Items.Count - 1]);
+        }
+
+        // --- ИТОГОВЫЙ ЭКРАН РЕЗУЛЬТАТОВ ---
+
+        private void ShowResultsOverlay(IReadOnlyList<PlayerDto> players, string? winnerName = null)
+        {
+            if (_resultsShown || ResultsOverlay.Visibility == Visibility.Visible)
+                return;
+
+            _resultsShown = true;
+
+            var ordered = players
+                .OrderByDescending(p => p.IsFinished)
+                .ThenByDescending(p => p.CurrentLevel)
+                .ThenBy(p => p.Attempts)
+                .ToList();
+
+            var resultItems = ordered
+                .Select((p, index) => new
+                {
+                    Rank = index + 1,
+                    p.Name,
+                    p.CurrentLevel,
+                    p.Attempts
+                })
+                .ToList();
+
+            ResultsListBox.ItemsSource = resultItems;
+
+            if (!string.IsNullOrWhiteSpace(winnerName))
+            {
+                ResultsSummaryText.Text = $"Победитель: {winnerName} 🏆";
+            }
+            else
+            {
+                var first = ordered.FirstOrDefault();
+                ResultsSummaryText.Text = first is not null
+                    ? $"Лучший результат: {first.Name} (уровень {first.CurrentLevel})"
+                    : "Матч завершён.";
+            }
+
+            ResultsOverlay.Visibility = Visibility.Visible;
+
+            LogEvent("Game", "📊 Показан итоговый экран результатов комнаты.");
         }
 
         // --- КНОПКИ ---
@@ -284,6 +355,8 @@ namespace CodeBreaker.Client.Views
                     TaskTitleText.Text = "Все уровни пройдены!";
                     TaskDescriptionText.Text = "Поздравляем! Вы успешно решили все задачи.";
                     SubmitCodeButton.IsEnabled = false;
+
+                    ShowResultsOverlay(_currentPlayers, winnerName: null);
                 }
                 else if (result.NextLevel is not null)
                 {
