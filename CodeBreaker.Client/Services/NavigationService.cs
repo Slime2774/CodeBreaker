@@ -20,9 +20,9 @@ public sealed class NavigationService : INavigationService
         SwitchWindow(nextWindow);
     }
 
-    public void ShowRoomWindow(RoomStateDto initialRoomState)
+    public void ShowRoomWindow(RoomStateDto initialRoomState, LevelDto? initialLevel = null)
     {
-        var nextWindow = new RoomWindow(_hubClient, this, initialRoomState);
+        var nextWindow = new RoomWindow(_hubClient, this, initialRoomState, initialLevel);
         SwitchWindow(nextWindow);
     }
 

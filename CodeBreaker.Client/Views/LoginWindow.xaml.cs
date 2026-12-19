@@ -66,7 +66,7 @@ public partial class LoginWindow : Window
                 return;
             }
 
-            _navigationService.ShowRoomWindow(response.RoomState);
+            _navigationService.ShowRoomWindow(response.RoomState, response.CurrentLevel);
         });
         // =======================================================
     }
@@ -96,7 +96,7 @@ public partial class LoginWindow : Window
                 return;
             }
 
-            _navigationService.ShowRoomWindow(response.RoomState);
+            _navigationService.ShowRoomWindow(response.RoomState, response.CurrentLevel);
         });
         // =======================================================
     }

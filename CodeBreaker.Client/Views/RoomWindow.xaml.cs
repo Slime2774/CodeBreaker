@@ -14,16 +14,18 @@ namespace CodeBreaker.Client.Views
 
         // Храним текущий список игроков, чтобы отслеживать кто вошел/вышел
         private IReadOnlyList<PlayerDto> _currentPlayers = new List<PlayerDto>();
-
+        private readonly LevelDto? _initialLevel;
         public RoomWindow(
             GameHubClient hubClient,
             INavigationService navigationService,
-            RoomStateDto initialState)
+            RoomStateDto initialState,
+            LevelDto? initialLevel = null)
         {
             InitializeComponent();
 
             _hubClient = hubClient;
             _navigationService = navigationService;
+            _initialLevel = initialLevel;
 
             // Подписка на события хаба
             _hubClient.RoomStateUpdated += OnRoomStateUpdated;
