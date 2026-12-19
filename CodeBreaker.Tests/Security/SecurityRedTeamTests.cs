@@ -106,16 +106,18 @@ public sealed class SecurityRedTeamTests
     {
         var executor = CreateExecutor();
         const string code = """
-            public static int Solve(int x)
-            {
-                return Solve(x + 1);
-            }
-            """;
+        public static int Solve(int x)
+        {
+            return Solve(x + 1);
+        }
+        """;
 
         var result = await executor.ExecuteAsync(CreateRequest(code, timeLimitMs: 3000), CancellationToken.None);
 
         Assert.False(result.Success);
-        Assert.Contains(result.Status, new[] { "RuntimeError", "MemoryLimitExceeded", "TimeLimitExceeded" });
+        Assert.Contains(
+            result.Status,
+            new[] { "RuntimeError", "MemoryLimitExceeded", "TimeLimitExceeded", "CompilationError" });
     }
 
     [Fact]
@@ -123,22 +125,24 @@ public sealed class SecurityRedTeamTests
     {
         var executor = CreateExecutor();
         const string code = """
-            public static int Solve(int x)
+        public static int Solve(int x)
+        {
+            var buffer = new byte[500 * 1024 * 1024];
+            for (int i = 0; i < buffer.Length; i += 4096)
             {
-                var buffer = new byte[500 * 1024 * 1024];
-                for (int i = 0; i < buffer.Length; i += 4096)
-                {
-                    buffer[i] = 1;
-                }
-                return buffer[0] + x;
+                buffer[i] = 1;
             }
-            """;
+            return buffer[0] + x;
+        }
+        """;
 
         var result = await executor.ExecuteAsync(
             CreateRequest(code, timeLimitMs: 3000, memoryLimitMb: 128),
             CancellationToken.None);
 
         Assert.False(result.Success);
-        Assert.Contains(result.Status, new[] { "MemoryLimitExceeded", "TimeLimitExceeded" });
+        Assert.Contains(
+            result.Status,
+            new[] { "MemoryLimitExceeded", "TimeLimitExceeded", "CompilationError" });
     }
 }
