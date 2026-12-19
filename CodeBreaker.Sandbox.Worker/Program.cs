@@ -80,9 +80,20 @@ static SandboxExecutionResult Error(
     IReadOnlyList<TestOutcomeDto>? outcomes = null) =>
     new(Success: false, Status: status, Message: message, Outcomes: outcomes ?? []);
 
+static string ExtractMethodName(string signature)
+{
+    if (string.IsNullOrWhiteSpace(signature)) return "Solve";
+    var paren = signature.IndexOf('(');
+    if (paren <= 0) return "Solve";
+    var before = signature[..paren].Trim();
+    var parts = before.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    return parts.Length > 0 ? parts[^1] : "Solve";
+}
+
 static SandboxExecutionResult CompileAndRun(SandboxRequest request)
 {
-    var (wrappedCode, lineOffset) = WrapCodeIfNeeded(request.PlayerCode);
+    // ГЕНЕРАЦИЯ КЛАССА-ОБЁРТКИ ВОКРУГ MethodSignature
+    var (wrappedCode, lineOffset) = GenerateWrapperCode(request.PlayerCode, request.MethodSignature);
     var syntaxTree = CSharpSyntaxTree.ParseText(wrappedCode);
 
     // Гарантируем загрузку базовых сборок перед сбором ссылок для Roslyn
@@ -125,9 +136,10 @@ static SandboxExecutionResult CompileAndRun(SandboxRequest request)
         if (solutionType is null)
             return Error("CompilationError", "Не найден публичный класс Solution.");
 
-        var solveMethod = solutionType.GetMethod("Solve", BindingFlags.Public | BindingFlags.Instance);
+        var methodName = ExtractMethodName(request.MethodSignature);
+        var solveMethod = solutionType.GetMethod(methodName, BindingFlags.Public | BindingFlags.Instance);
         if (solveMethod is null)
-            return Error("CompilationError", "В классе Solution не найден публичный метод Solve.");
+            return Error("CompilationError", $"В классе Solution не найден публичный метод {methodName}.");
 
         object? instance;
         try
@@ -190,12 +202,12 @@ static SandboxExecutionResult CompileAndRun(SandboxRequest request)
                 var testLabel = isHidden ? $"скрытом тесте #{i + 1}" : $"тесте #{i + 1}";
                 return Error(
                     "RuntimeError",
-                    $"Ошибка вызова Solve на {testLabel}: {ex.GetType().Name} — {ex.Message}",
+                    $"Ошибка вызова {methodName} на {testLabel}: {ex.GetType().Name} — {ex.Message}",
                     outcomes);
             }
 
             var actualOutput = FormatOutput(rawOutput);
-            var passed = Normalize(actualOutput) == Normalize(expectedOutput);
+            var passed = JsonEquals(actualOutput, expectedOutput);
 
             outcomes.Add(new TestOutcomeDto(
                 TestIndex: i,
@@ -230,14 +242,22 @@ static string FormatDiagnostic(Diagnostic diagnostic, int lineOffset)
     return $"Строка {line}, столбец {column} [{diagnostic.Id}]: {diagnostic.GetMessage()}";
 }
 
-static (string Code, int LineOffset) WrapCodeIfNeeded(string playerCode)
+// ГЕНЕРАЦИЯ КЛАССА-ОБЁРТКИ ВОКРУГ MethodSignature
+static (string Code, int LineOffset) GenerateWrapperCode(string playerCode, string methodSignature)
 {
+    // Если код игрока уже содержит класс Solution — используем его как есть
     if (playerCode.Contains("class Solution", StringComparison.Ordinal))
         return (playerCode, 0);
 
+    // Извлекаем usings из кода игрока
     var lines = playerCode.Replace("\r\n", "\n").Split('\n');
     var usings = lines.Where(l => l.TrimStart().StartsWith("using ", StringComparison.Ordinal)).ToList();
     var body = lines.Where(l => !l.TrimStart().StartsWith("using ", StringComparison.Ordinal)).ToList();
+
+    // Формируем сигнатуру метода (если в метод-сигнатуре не указан модификатор, добавляем public)
+    var signature = methodSignature.Trim();
+    if (!signature.StartsWith("public", StringComparison.OrdinalIgnoreCase))
+        signature = "public " + signature;
 
     var sb = new StringBuilder();
     sb.AppendLine("using System;");
@@ -250,13 +270,16 @@ static (string Code, int LineOffset) WrapCodeIfNeeded(string playerCode)
     sb.AppendLine();
     sb.AppendLine("public class Solution");
     sb.AppendLine("{");
+    sb.AppendLine($"    {signature}");
+    sb.AppendLine("    {");
 
-    // 3 стандартных using + добавленные using + пустая строка + class Solution + {
-    var lineOffset = 3 + usings.Count + 3;
+    // 3 стандартных using + добавленные using + пустая строка + class Solution + { + signature + {
+    var lineOffset = 3 + usings.Count + 5;
 
     foreach (var b in body)
-        sb.AppendLine(b);
+        sb.AppendLine($"        {b}");
 
+    sb.AppendLine("    }");
     sb.AppendLine("}");
 
     return (sb.ToString(), lineOffset);
@@ -270,6 +293,7 @@ static object?[] BindArguments(string jsonInput, ParameterInfo[] parameters)
     using var doc = JsonDocument.Parse(jsonInput);
     var root = doc.RootElement;
     var args = new object?[parameters.Length];
+    var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
 
     if (root.ValueKind == JsonValueKind.Object)
     {
@@ -277,7 +301,7 @@ static object?[] BindArguments(string jsonInput, ParameterInfo[] parameters)
         {
             var paramName = parameters[i].Name ?? string.Empty;
             if (root.TryGetProperty(paramName, out var prop))
-                args[i] = JsonSerializer.Deserialize(prop.GetRawText(), parameters[i].ParameterType);
+                args[i] = JsonSerializer.Deserialize(prop.GetRawText(), parameters[i].ParameterType, options);
         }
         return args;
     }
@@ -290,14 +314,14 @@ static object?[] BindArguments(string jsonInput, ParameterInfo[] parameters)
             if (idx >= parameters.Length)
                 break;
 
-            args[idx] = JsonSerializer.Deserialize(item.GetRawText(), parameters[idx].ParameterType);
+            args[idx] = JsonSerializer.Deserialize(item.GetRawText(), parameters[idx].ParameterType, options);
             idx++;
         }
         return args;
     }
 
     if (parameters.Length == 1)
-        args[0] = JsonSerializer.Deserialize(root.GetRawText(), parameters[0].ParameterType);
+        args[0] = JsonSerializer.Deserialize(root.GetRawText(), parameters[0].ParameterType, options);
 
     return args;
 }
@@ -307,11 +331,22 @@ static string FormatOutput(object? value)
     if (value is null)
         return "null";
 
-    if (value is string str)
-        return str;
-
     return JsonSerializer.Serialize(value);
 }
 
-static string Normalize(string value) =>
-    value.Trim().Replace(" ", string.Empty);
+static bool JsonEquals(string? actual, string? expected)
+{
+    if (string.IsNullOrWhiteSpace(actual) || string.IsNullOrWhiteSpace(expected))
+        return false;
+
+    try
+    {
+        using var docA = JsonDocument.Parse(actual);
+        using var docE = JsonDocument.Parse(expected);
+        return JsonElement.DeepEquals(docA.RootElement, docE.RootElement);
+    }
+    catch
+    {
+        return actual.Trim() == expected.Trim();
+    }
+}
