@@ -116,6 +116,8 @@ public sealed class SandboxExecutor : ISandboxExecutor
     private static string Truncate(string value, int maxLength) =>
         value.Length <= maxLength ? value : $"{value[..maxLength]}...";
 
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     private static ProcessStartInfo CreateStartInfo(string workerPath)
     {
         var isDll = workerPath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
@@ -127,9 +129,9 @@ public sealed class SandboxExecutor : ISandboxExecutor
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            StandardInputEncoding = Encoding.UTF8,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
+            StandardInputEncoding = Utf8NoBom,
+            StandardOutputEncoding = Utf8NoBom,
+            StandardErrorEncoding = Utf8NoBom,
             UseShellExecute = false,
             CreateNoWindow = true
         };

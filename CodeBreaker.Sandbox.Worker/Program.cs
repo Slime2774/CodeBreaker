@@ -7,15 +7,16 @@ using System.Runtime.Loader;
 using System.Text;
 using System.Text.Json;
 
-Console.InputEncoding = Encoding.UTF8;
-Console.OutputEncoding = Encoding.UTF8;
+var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+Console.InputEncoding = utf8NoBom;
+Console.OutputEncoding = utf8NoBom;
 
 var protocolOut = Console.Out;
 var protocolError = Console.Error;
 
 try
 {
-    var rawJson = await Console.In.ReadToEndAsync();
+    var rawJson = (await Console.In.ReadToEndAsync()).TrimStart('\uFEFF');
     if (string.IsNullOrWhiteSpace(rawJson))
     {
         await WriteResultAsync(protocolOut, Error("WorkerError", "Пустой входной поток stdin."));
@@ -245,9 +246,20 @@ static string FormatDiagnostic(Diagnostic diagnostic, int lineOffset)
 // ГЕНЕРАЦИЯ КЛАССА-ОБЁРТКИ ВОКРУГ MethodSignature
 static (string Code, int LineOffset) GenerateWrapperCode(string playerCode, string methodSignature)
 {
-    // Если код игрока уже содержит класс Solution — используем его как есть
+    // Если код уже содержит класс Solution — добавляем только недостающие базовые using
     if (playerCode.Contains("class Solution", StringComparison.Ordinal))
-        return (playerCode, 0);
+    {
+        var defaultUsings = new[] { "using System;", "using System.Collections.Generic;", "using System.Linq;" };
+        var missingUsings = defaultUsings
+            .Where(u => !playerCode.Contains(u, StringComparison.Ordinal))
+            .ToList();
+
+        if (missingUsings.Count == 0)
+            return (playerCode, 0);
+
+        var prefix = string.Join(Environment.NewLine, missingUsings) + Environment.NewLine;
+        return (prefix + playerCode, missingUsings.Count);
+    }
 
     // Извлекаем usings из кода игрока
     var lines = playerCode.Replace("\r\n", "\n").Split('\n');

@@ -1,8 +1,9 @@
 ﻿using System;
-using System.Collections.Generic; // Для List<string>
-using System.Linq; // Для LINQ (Except)
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Media;
 using CodeBreaker.Client.Services;
 using CodeBreaker.Shared.Models;
 
@@ -15,7 +16,7 @@ namespace CodeBreaker.Client.Views
 
         // Храним текущий список игроков, чтобы отслеживать кто вошел/вышел
         private IReadOnlyList<PlayerDto> _currentPlayers = new List<PlayerDto>();
-        private readonly LevelDto? _initialLevel;
+        private LevelDto? _currentLevel;
         private bool _isSubmitting;
 
         private string _currentCode = """
@@ -39,22 +40,33 @@ namespace CodeBreaker.Client.Views
 
             _hubClient = hubClient;
             _navigationService = navigationService;
-            _initialLevel = initialLevel;
 
             // Подписка на события хаба
             _hubClient.RoomStateUpdated += OnRoomStateUpdated;
+            _hubClient.PlayerSolvedLevel += OnPlayerSolvedLevel;
             _hubClient.ConnectionStatusChanged += OnConnectionStatusChanged;
 
             // Подписка на события Monaco Editor
             CodeEditor.CodeChanged += OnCodeChanged;
             CodeEditor.SecurityOrBridgeError += OnEditorError;
             CodeEditor.SubmitRequested += OnEditorSubmitRequested;
-            CodeEditor.SetValue(_currentCode, "csharp");
+
+            // Сразу выставляем актуальный статус соединения (событие сработало ещё в LoginWindow)
+            ApplyConnectionStatus(_hubClient.IsConnected ? "Подключено к серверу." : "Подключение...");
 
             LogEvent("System", "Окно комнаты инициализировано.");
 
-            // Применяем начальное состояние
+            // Применяем начальное состояние и первый уровень
             ApplyRoomState(initialState);
+
+            if (initialLevel is not null)
+            {
+                ApplyLevel(initialLevel);
+            }
+            else
+            {
+                CodeEditor.SetValue(_currentCode, "csharp");
+            }
         }
 
         // --- ОБРАБОТЧИКИ СОБЫТИЙ ---
@@ -79,23 +91,34 @@ namespace CodeBreaker.Client.Views
             Dispatcher.Invoke(() => ApplyRoomState(state));
         }
 
+        private void OnPlayerSolvedLevel(string playerName, int levelId)
+        {
+            Dispatcher.Invoke(() =>
+                LogEvent("Game", $"🎉 Игрок '{playerName}' прошёл уровень {levelId}!"));
+        }
+
         private void OnConnectionStatusChanged(string status)
         {
             Dispatcher.Invoke(() =>
             {
-                ConnectionStatusTextBlock.Text = $"Статус: {status}";
+                ApplyConnectionStatus(status);
                 LogEvent("Network", status);
-
-                if (status.Contains("Connected") || status.Contains("Подключено"))
-                    ConnectionStatusTextBlock.Foreground = System.Windows.Media.Brushes.LightGreen;
-                else if (status.Contains("Disconnected") || status.Contains("Отключено"))
-                    ConnectionStatusTextBlock.Foreground = System.Windows.Media.Brushes.Red;
-                else
-                    ConnectionStatusTextBlock.Foreground = System.Windows.Media.Brushes.Yellow;
             });
         }
 
         // --- ЛОГИКА ИНТЕРФЕЙСА ---
+
+        private void ApplyConnectionStatus(string status)
+        {
+            ConnectionStatusTextBlock.Text = $"Статус: {status}";
+
+            if (status.Contains("Connected") || status.Contains("Подключено") || status.Contains("восстановлено"))
+                ConnectionStatusTextBlock.Foreground = Brushes.LightGreen;
+            else if (status.Contains("Disconnected") || status.Contains("Отключено") || status.Contains("закрыто"))
+                ConnectionStatusTextBlock.Foreground = Brushes.Red;
+            else
+                ConnectionStatusTextBlock.Foreground = Brushes.Yellow;
+        }
 
         private void ApplyRoomState(RoomStateDto state)
         {
@@ -109,6 +132,53 @@ namespace CodeBreaker.Client.Views
             DetectPlayerChanges(state.Players);
 
             _currentPlayers = state.Players;
+        }
+
+        private void ApplyLevel(LevelDto level)
+        {
+            _currentLevel = level;
+
+            TaskTitleText.Text = $"Уровень {level.LevelId}: {level.Title}";
+            TaskDescriptionText.Text = level.Description;
+            TaskSignatureText.Text = level.MethodSignature;
+
+            if (level.SampleTests is { Count: > 0 })
+            {
+                var lines = level.SampleTests.Select((test, index) =>
+                {
+                    var (input, expected) = test;
+                    return $"#{index + 1} Вход: {input}\n   Выход: {expected}";
+                });
+                TaskExamplesText.Text = string.Join("\n\n", lines);
+            }
+            else
+            {
+                TaskExamplesText.Text = "Примеры отсутствуют.";
+            }
+
+            if (!string.IsNullOrWhiteSpace(level.StarterCode))
+            {
+                _currentCode = level.StarterCode;
+            }
+            else if (!string.IsNullOrWhiteSpace(level.MethodSignature))
+            {
+                var signature = level.MethodSignature.Trim();
+                if (!signature.StartsWith("public", StringComparison.OrdinalIgnoreCase))
+                    signature = "public " + signature;
+
+                _currentCode = $$"""
+                    public class Solution
+                    {
+                        {{signature}}
+                        {
+                            // Напиши свой код здесь
+                            throw new NotImplementedException();
+                        }
+                    }
+                    """;
+            }
+
+            CodeEditor.SetValue(_currentCode, "csharp");
         }
 
         private void DetectPlayerChanges(IReadOnlyList<PlayerDto> newPlayers)
@@ -197,8 +267,8 @@ namespace CodeBreaker.Client.Views
                 ? "Проверка решения... Пожалуйста, подождите."
                 : "Готов к отправке (Ctrl+Enter)";
             SubmitStatusTextBlock.Foreground = isSubmitting
-                ? System.Windows.Media.Brushes.Yellow
-                : System.Windows.Media.Brushes.Gray;
+                ? Brushes.Yellow
+                : Brushes.Gray;
         }
 
         private void LogSubmissionResult(SubmissionResultDto result)
@@ -207,7 +277,17 @@ namespace CodeBreaker.Client.Views
             {
                 LogEvent("Submit", $"✅ {result.Status}: {result.Message}");
                 if (result.GameCompleted)
+                {
                     LogEvent("Game", "🏆 Вы прошли все уровни!");
+                    TaskTitleText.Text = "Все уровни пройдены!";
+                    TaskDescriptionText.Text = "Поздравляем! Вы успешно решили все задачи.";
+                    SubmitCodeButton.IsEnabled = false;
+                }
+                else if (result.NextLevel is not null)
+                {
+                    ApplyLevel(result.NextLevel);
+                    LogEvent("Game", $"➡️ Переход на уровень {result.NextLevel.LevelId}: {result.NextLevel.Title}");
+                }
             }
             else
             {
@@ -247,6 +327,7 @@ namespace CodeBreaker.Client.Views
         protected override void OnClosed(EventArgs e)
         {
             _hubClient.RoomStateUpdated -= OnRoomStateUpdated;
+            _hubClient.PlayerSolvedLevel -= OnPlayerSolvedLevel;
             _hubClient.ConnectionStatusChanged -= OnConnectionStatusChanged;
             CodeEditor.CodeChanged -= OnCodeChanged;
             CodeEditor.SecurityOrBridgeError -= OnEditorError;
