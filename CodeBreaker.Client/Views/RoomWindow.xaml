@@ -54,20 +54,15 @@
         <Grid Grid.Row="1" Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="350"/>
-                <!-- Левая панель -->
                 <ColumnDefinition Width="10"/>
-                <!-- Отступ -->
                 <ColumnDefinition Width="*"/>
-                <!-- Правая панель (Редактор) -->
             </Grid.ColumnDefinitions>
 
             <!-- ЛЕВАЯ ПАНЕЛЬ: Задача + Игроки -->
             <Grid Grid.Column="0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*"/>
-                    <!-- Условие задачи -->
                     <RowDefinition Height="200"/>
-                    <!-- Список игроков -->
                 </Grid.RowDefinitions>
 
                 <!-- Карточка задачи -->
@@ -113,12 +108,9 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
 
-                                        <!-- Имя -->
                                         <TextBlock Grid.Column="0" Text="{Binding Name}" Foreground="White"/>
-                                        <!-- Уровень -->
                                         <TextBlock Grid.Column="1" Text="{Binding CurrentLevel, StringFormat='Lvl: {0}'}" 
                                                    Foreground="#4EC9B0" Margin="10,0"/>
-                                        <!-- Попытки -->
                                         <TextBlock Grid.Column="2" Text="{Binding Attempts, StringFormat='Att: {0}'}" 
                                                    Foreground="Gray"/>
                                     </Grid>
@@ -134,24 +126,18 @@
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
-                        <!-- Вкладка -->
                         <RowDefinition Height="*"/>
-                        <!-- Редактор -->
                         <RowDefinition Height="Auto"/>
-                        <!-- Кнопка отправить -->
                     </Grid.RowDefinitions>
 
-                    <!-- Вкладка Solution.cs -->
                     <Border Grid.Row="0" Background="#2D2D30" Padding="10,5">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="📄 Solution.cs" Foreground="White" FontWeight="Bold"/>
                         </StackPanel>
                     </Border>
 
-                    <!-- Monaco Editor (WebView2) -->
                     <controls:MonacoEditorControl x:Name="CodeEditor" Grid.Row="1" />
 
-                    <!-- Панель отправки -->
                     <Border Grid.Row="2" Background="#2D2D30" Padding="10">
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -191,9 +177,91 @@
                          Background="Transparent" BorderThickness="0"
                          Foreground="#CCCCCC" FontFamily="Consolas" FontSize="12"
                          ScrollViewer.VerticalScrollBarVisibility="Auto">
-                    <!-- События будут добавляться сюда из кода -->
                 </ListBox>
             </Grid>
+        </Border>
+
+        <!-- === ИТОГОВЫЙ ЭКРАН РЕЗУЛЬТАТОВ (Оверлей) === -->
+        <Border x:Name="ResultsOverlay"
+                Grid.RowSpan="3"
+                Background="#CC0D0D14"
+                Visibility="Collapsed"
+                CornerRadius="6">
+            <Border Background="#252526"
+                    BorderBrush="#89B4FA"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="24"
+                    MaxWidth="520"
+                    VerticalAlignment="Center"
+                    HorizontalAlignment="Center">
+                <StackPanel>
+                    <TextBlock Text="🏆 Матч завершён!"
+                               FontSize="24"
+                               FontWeight="Bold"
+                               Foreground="#89B4FA"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,16"/>
+
+                    <TextBlock x:Name="ResultsSummaryText"
+                               Foreground="#CDD6F4"
+                               FontSize="14"
+                               TextWrapping="Wrap"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,16"/>
+
+                    <TextBlock Text="Итоги игроков:"
+                               Foreground="Gray"
+                               FontSize="12"
+                               Margin="0,0,0,6"/>
+
+                    <ListBox x:Name="ResultsListBox"
+                             Background="#1E1E1E"
+                             Foreground="White"
+                             BorderThickness="0"
+                             MaxHeight="260"
+                             Margin="0,0,0,20">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="6,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBlock Grid.Column="0"
+                                               Text="{Binding Rank, StringFormat='#{0}'}"
+                                               Foreground="#89B4FA"
+                                               FontWeight="Bold"
+                                               Margin="0,0,10,0"/>
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding Name}"
+                                               Foreground="White"/>
+                                    <TextBlock Grid.Column="2"
+                                               Text="{Binding CurrentLevel, StringFormat='Ур.: {0}'}"
+                                               Foreground="#4EC9B0"
+                                               Margin="10,0"/>
+                                    <TextBlock Grid.Column="3"
+                                               Text="{Binding Attempts, StringFormat='Попыток: {0}'}"
+                                               Foreground="Gray"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <Button Content="Выйти в лобби"
+                            Click="LeaveRoomButton_Click"
+                            Background="#89B4FA"
+                            Foreground="#1E1E2E"
+                            FontWeight="Bold"
+                            Padding="20,8"
+                            HorizontalAlignment="Center"
+                            BorderThickness="0"
+                            Cursor="Hand"/>
+                </StackPanel>
+            </Border>
         </Border>
     </Grid>
 </Window>
