@@ -50,6 +50,10 @@
         });
         });
 
+        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, function () {
+        bridge?.postMessage({ type: "submitRequested" });
+        });
+
         bridge?.postMessage({ type: "ready" });
         });
 
@@ -68,6 +72,10 @@
         } finally {
         isApplyingFromHost = false;
         }
+        }
+
+        if (msg.type === "setReadOnly") {
+        editor.updateOptions({ readOnly: !!msg.value });
         }
         });
     </script>
