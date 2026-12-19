@@ -12,6 +12,9 @@ public sealed class SandboxExecutor : ISandboxExecutor
     private const int DefaultTimeoutMs = 3000;
     private const int MaxStderrLength = 1000;
 
+    // Интервал мониторинга памяти воркера (по ТЗ S-04: каждые 50 мс)
+    private const int MemoryMonitorIntervalMs = 50;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -34,6 +37,7 @@ public sealed class SandboxExecutor : ISandboxExecutor
         }
 
         var timeoutMs = request.TimeLimitMs > 0 ? request.TimeLimitMs : DefaultTimeoutMs;
+        var memoryLimitBytes = (request.MemoryLimitMb > 0 ? request.MemoryLimitMb : 128L) * 1024L * 1024L;
         var workerPath = ResolveWorkerExecutablePath();
 
         if (workerPath is null)
@@ -66,7 +70,46 @@ public sealed class SandboxExecutor : ISandboxExecutor
         var stdoutTask = process.StandardOutput.ReadToEndAsync();
         var stderrTask = process.StandardError.ReadToEndAsync();
 
-        // 3. Ожидание с таймаутом
+        // 3. Запуск фонового мониторинга памяти (S-04)
+        using var memoryCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var memoryExceeded = false;
+        var memoryMonitorTask = Task.Run(async () =>
+        {
+            while (!memoryCts.IsCancellationRequested)
+            {
+                try
+                {
+                    if (process.HasExited)
+                        break;
+
+                    process.Refresh();
+                    var workingSet = process.WorkingSet64;
+
+                    if (workingSet > memoryLimitBytes)
+                    {
+                        memoryExceeded = true;
+                        TryKillProcessTree(process);
+                        break;
+                    }
+                }
+                catch
+                {
+                    // Процесс мог завершиться в момент чтения — выходим
+                    break;
+                }
+
+                try
+                {
+                    await Task.Delay(MemoryMonitorIntervalMs, memoryCts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        }, CancellationToken.None);
+
+        // 4. Ожидание с таймаутом
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeoutMs);
 
@@ -77,18 +120,47 @@ public sealed class SandboxExecutor : ISandboxExecutor
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             TryKillProcessTree(process);
+            memoryCts.Cancel();
+
+            if (memoryExceeded)
+            {
+                return CreateError(
+                    "MemoryLimitExceeded",
+                    $"Превышен лимит памяти ({request.MemoryLimitMb} МБ).");
+            }
+
             return CreateError("TimeLimitExceeded", $"Превышено время выполнения ({timeoutMs} мс).");
         }
         catch (OperationCanceledException)
         {
             TryKillProcessTree(process);
+            memoryCts.Cancel();
             throw;
+        }
+
+        // Дожидаемся завершения мониторинга памяти, если он ещё жив
+        memoryCts.Cancel();
+        try
+        {
+            await memoryMonitorTask;
+        }
+        catch
+        {
+            // Мониторинг мог упасть при завершении процесса — это нормально
+        }
+
+        // Если процесс был убит из-за превышения памяти — возвращаем соответствующий статус
+        if (memoryExceeded)
+        {
+            return CreateError(
+                "MemoryLimitExceeded",
+                $"Превышен лимит памяти ({request.MemoryLimitMb} МБ).");
         }
 
         var stdout = await stdoutTask;
         var stderr = await stderrTask;
 
-        // 4. Разбор ответа воркера
+        // 5. Разбор ответа воркера
         if (string.IsNullOrWhiteSpace(stdout))
         {
             var trimmedError = Truncate(stderr.Trim(), MaxStderrLength);
