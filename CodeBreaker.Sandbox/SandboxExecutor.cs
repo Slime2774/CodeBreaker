@@ -5,13 +5,12 @@ using CodeBreaker.Sandbox.Security;
 using CodeBreaker.Shared.Contracts;
 using CodeBreaker.Shared.Models;
 
-
 namespace CodeBreaker.Sandbox;
 
 public sealed class SandboxExecutor : ISandboxExecutor
 {
-
     private const int DefaultTimeoutMs = 3000;
+    private const int MaxStderrLength = 1000;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -20,44 +19,54 @@ public sealed class SandboxExecutor : ISandboxExecutor
 
     public async Task<SandboxExecutionResult> ExecuteAsync(SandboxRequest request, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(request.PlayerCode))
+            return CreateError("CompilationError", "Код решения пуст.");
 
-        // === ДОБАВИТЬ ЭТОТ БЛОК В НАЧАЛО ===
+        // 1. Проверка безопасности (AST)
         var (isSafe, errorMessage) = AstSecurityValidator.Validate(request.PlayerCode);
         if (!isSafe)
         {
-            return new SandboxExecutionResult(
-                Success: false,
-                Status: "SecurityViolation",
-                Message: errorMessage!,
-                Outcomes: []);
+            return CreateError(
+                "SecurityViolation",
+                string.IsNullOrWhiteSpace(errorMessage)
+                    ? "Обнаружена запрещённая конструкция или обращение к недоступному API."
+                    : errorMessage);
         }
-        // ===================================
 
         var timeoutMs = request.TimeLimitMs > 0 ? request.TimeLimitMs : DefaultTimeoutMs;
         var workerPath = ResolveWorkerExecutablePath();
 
         if (workerPath is null)
         {
-            return new SandboxExecutionResult(
-                Success: false,
-                Status: "WorkerNotFound",
-                Message: "Исполняемый файл CodeBreaker.Sandbox.Worker не найден. Проверьте сборку решения.",
-                Outcomes: []);
+            return CreateError(
+                "WorkerNotFound",
+                "Исполняемый файл CodeBreaker.Sandbox.Worker не найден. Проверьте сборку решения.");
         }
 
         var startInfo = CreateStartInfo(workerPath);
-
         using var process = new Process { StartInfo = startInfo };
-        process.Start();
 
-        var requestJson = JsonSerializer.Serialize(request, JsonOptions);
-        await process.StandardInput.WriteAsync(requestJson);
-        await process.StandardInput.FlushAsync();
-        process.StandardInput.Close();
+        // 2. Запуск воркера и передача запроса
+        try
+        {
+            if (!process.Start())
+                return CreateError("WorkerCrash", "Не удалось запустить процесс CodeBreaker.Sandbox.Worker.");
+
+            var requestJson = JsonSerializer.Serialize(request, JsonOptions);
+            await process.StandardInput.WriteAsync(requestJson);
+            await process.StandardInput.FlushAsync();
+            process.StandardInput.Close();
+        }
+        catch (Exception ex)
+        {
+            TryKillProcessTree(process);
+            return CreateError("WorkerCrash", $"Ошибка запуска или передачи данных воркеру: {ex.Message}");
+        }
 
         var stdoutTask = process.StandardOutput.ReadToEndAsync();
         var stderrTask = process.StandardError.ReadToEndAsync();
 
+        // 3. Ожидание с таймаутом
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeoutMs);
 
@@ -68,11 +77,7 @@ public sealed class SandboxExecutor : ISandboxExecutor
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             TryKillProcessTree(process);
-            return new SandboxExecutionResult(
-                Success: false,
-                Status: "TimeLimitExceeded",
-                Message: $"Превышено время выполнения ({timeoutMs} мс).",
-                Outcomes: []);
+            return CreateError("TimeLimitExceeded", $"Превышено время выполнения ({timeoutMs} мс).");
         }
         catch (OperationCanceledException)
         {
@@ -83,24 +88,33 @@ public sealed class SandboxExecutor : ISandboxExecutor
         var stdout = await stdoutTask;
         var stderr = await stderrTask;
 
+        // 4. Разбор ответа воркера
         if (string.IsNullOrWhiteSpace(stdout))
         {
-            return new SandboxExecutionResult(
-                Success: false,
-                Status: "WorkerCrash",
-                Message: string.IsNullOrWhiteSpace(stderr)
+            var trimmedError = Truncate(stderr.Trim(), MaxStderrLength);
+            return CreateError(
+                "WorkerCrash",
+                string.IsNullOrWhiteSpace(trimmedError)
                     ? $"Воркер завершился без ответа (код {process.ExitCode})."
-                    : $"Ошибка процесса воркера: {stderr.Trim()}",
-                Outcomes: []);
+                    : $"Ошибка процесса воркера: {trimmedError}");
         }
 
-        var result = JsonSerializer.Deserialize<SandboxExecutionResult>(stdout, JsonOptions);
-        return result ?? new SandboxExecutionResult(
-            Success: false,
-            Status: "ProtocolError",
-            Message: "Не удалось разобрать JSON-ответ от воркера.",
-            Outcomes: []);
+        try
+        {
+            var result = JsonSerializer.Deserialize<SandboxExecutionResult>(stdout, JsonOptions);
+            return result ?? CreateError("ProtocolError", "Пустой JSON-ответ от воркера.");
+        }
+        catch (JsonException ex)
+        {
+            return CreateError("ProtocolError", $"Не удалось разобрать JSON-ответ от воркера: {ex.Message}");
+        }
     }
+
+    private static SandboxExecutionResult CreateError(string status, string message) =>
+        new(Success: false, Status: status, Message: message, Outcomes: []);
+
+    private static string Truncate(string value, int maxLength) =>
+        value.Length <= maxLength ? value : $"{value[..maxLength]}...";
 
     private static ProcessStartInfo CreateStartInfo(string workerPath)
     {
