@@ -23,6 +23,7 @@ public partial class MonacoEditorControl : UserControl, IDisposable
     public event Action<string>? CodeChanged;
     public event Action? EditorReady;
     public event Action<string>? SecurityOrBridgeError;
+    public event Action? SubmitRequested;
 
     public MonacoEditorControl()
     {
@@ -155,6 +156,10 @@ public partial class MonacoEditorControl : UserControl, IDisposable
                     if (root.TryGetProperty("value", out var valueProp))
                         CodeChanged?.Invoke(valueProp.GetString() ?? string.Empty);
                     break;
+
+                case "submitRequested":
+                    SubmitRequested?.Invoke();
+                    break;
             }
         }
         catch (Exception ex)
@@ -173,6 +178,17 @@ public partial class MonacoEditorControl : UserControl, IDisposable
         }
 
         PostSetValue(code, language);
+    }
+
+    public void SetReadOnly(bool isReadOnly)
+    {
+        var json = JsonSerializer.Serialize(new
+        {
+            type = "setReadOnly",
+            value = isReadOnly
+        });
+
+        Browser.CoreWebView2?.PostWebMessageAsJson(json);
     }
 
     private void PostSetValue(string code, string language)

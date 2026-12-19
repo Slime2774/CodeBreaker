@@ -158,10 +158,14 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
 
-                            <TextBlock Grid.Column="0" Text="Готов к отправке (Ctrl+Enter)" 
+                            <TextBlock x:Name="SubmitStatusTextBlock"
+                                       Grid.Column="0"
+                                       Text="Готов к отправке (Ctrl+Enter)" 
                                        Foreground="Gray" VerticalAlignment="Center" FontStyle="Italic"/>
 
-                            <Button Grid.Column="1" Content="▶ Отправить решение" 
+                            <Button x:Name="SubmitCodeButton"
+                                    Grid.Column="1"
+                                    Content="▶ Отправить решение" 
                                     Click="SubmitCodeButton_Click"
                                     Background="#0E639C" Foreground="White" 
                                     Padding="20,8" FontWeight="Bold" FontSize="14"/>
