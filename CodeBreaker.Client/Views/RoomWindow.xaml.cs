@@ -344,6 +344,8 @@ namespace CodeBreaker.Client.Views
 
         private void LogSubmissionResult(SubmissionResultDto result)
         {
+            RenderSubmissionResult(result);
+
             if (result.Success)
             {
                 LogEvent("Submit", $"✅ {result.Status}: {result.Message}");
@@ -380,6 +382,79 @@ namespace CodeBreaker.Client.Views
                 }
             }
         }
+
+        private void RenderSubmissionResult(SubmissionResultDto result)
+        {
+            var (label, bgHex, borderHex) = GetStatusStyle(result.Status, result.Success);
+            var bgBrush = CreateBrush(bgHex);
+            var borderBrush = CreateBrush(borderHex);
+
+            ResultStatusBadge.Background = bgBrush;
+            ResultStatusBadgeText.Text = label;
+            ResultSummaryBorder.BorderBrush = borderBrush;
+            ResultMessageText.Text = string.IsNullOrWhiteSpace(result.Message)
+                ? (result.Success ? "Решение принято!" : "Проверка завершилась с ошибкой.")
+                : result.Message;
+
+            if (result.Outcomes.Count > 0)
+            {
+                var passedCount = result.Outcomes.Count(o => o.Passed);
+                ResultTestsCounterText.Text = $"{passedCount}/{result.Outcomes.Count} тестов";
+            }
+            else
+            {
+                ResultTestsCounterText.Text = string.Empty;
+            }
+
+            var items = result.Outcomes.Select(o =>
+            {
+                var accent = CreateBrush(o.Passed ? "#2EA043" : "#F85149");
+                var statusIcon = o.Passed ? "✅ Пройден" : "❌ Провален";
+                var header = $"Тест #{o.TestIndex + 1} — {statusIcon}";
+                var badge = o.IsHidden ? "(скрытый тест)" : "(открытый тест)";
+                var details = o.IsHidden
+                    ? "Входные и ожидаемые данные скрыты сервером."
+                    : $"Вход: {o.Input ?? "—"}   |   Ожидалось: {o.ExpectedOutput ?? "—"}   |   Получено: {o.ActualOutput ?? "—"}";
+
+                return new TestResultItemView(header, badge, details, accent);
+            }).ToList();
+
+            TestResultsListBox.ItemsSource = items;
+
+            // Автоматически переключаемся на вкладку с результатами
+            BottomTabControl.SelectedItem = ResultsTabItem;
+        }
+
+        private static (string Label, string BadgeHex, string BorderHex) GetStatusStyle(string status, bool success)
+        {
+            if (success || status.Equals("Accepted", StringComparison.OrdinalIgnoreCase))
+                return ("✔ Accepted", "#2EA043", "#2EA043");
+
+            return status switch
+            {
+                "WrongAnswer" => ("✖ WrongAnswer", "#C93C37", "#F85149"),
+                "CompilationError" => ("⚠ CompilationError", "#B56A00", "#D29922"),
+                "TimeLimitExceeded" or "TimeLimit" => ("⏱ TimeLimit", "#9A6700", "#E3B341"),
+                "MemoryLimitExceeded" => ("🧠 MemoryLimit", "#8957E5", "#A371F7"),
+                "SecurityViolation" => ("🛡 SecurityViolation", "#B62324", "#FF7B72"),
+                "RuntimeError" => ("💥 RuntimeError", "#C93C37", "#F85149"),
+                "Cooldown" => ("⏳ Cooldown", "#3B6E8C", "#58A6FF"),
+                _ => (string.IsNullOrWhiteSpace(status) ? "Error" : status, "#555555", "#6E7681")
+            };
+        }
+
+        private static SolidColorBrush CreateBrush(string hex)
+        {
+            var brush = (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
+            brush.Freeze();
+            return brush;
+        }
+
+        private sealed record TestResultItemView(
+            string HeaderText,
+            string BadgeText,
+            string DetailsText,
+            Brush AccentBrush);
 
         private async void LeaveRoomButton_Click(object sender, RoutedEventArgs e)
         {

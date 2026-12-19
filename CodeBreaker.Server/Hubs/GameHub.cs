@@ -47,19 +47,35 @@ public sealed class GameHub(
         }
 
         // Подключаем соединение к SignalR-группе комнаты и рассылаем стартовое состояние
-        await Groups.AddToGroupAsync(Context.ConnectionId, room.RoomId);
+        try
+        {
+            await Groups.AddToGroupAsync(Context.ConnectionId, room.RoomId);
 
-        logger.LogInformation(
-            "Сессия создана: комната {RoomId}, создатель {PlayerName} (ConnectionId={ConnectionId}).",
-            room.RoomId,
-            joinResult.Player.Name,
-            Context.ConnectionId);
+            logger.LogInformation(
+                "Сессия создана: комната {RoomId}, создатель {PlayerName} (ConnectionId={ConnectionId}).",
+                room.RoomId,
+                joinResult.Player.Name,
+                Context.ConnectionId);
 
-        var roomState = room.ToDto(levelLoader.TotalLevels);
-        await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
+            var roomState = room.ToDto(levelLoader.TotalLevels);
+            await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
 
-        var currentLevel = levelLoader.GetLevelDto(joinResult.Player.CurrentLevel);
-        return new JoinRoomResponse(true, null, roomState, currentLevel);
+            var currentLevel = levelLoader.GetLevelDto(joinResult.Player.CurrentLevel);
+            return new JoinRoomResponse(true, null, roomState, currentLevel);
+        }
+        catch (Exception ex)
+        {
+            // Граничный сценарий: сбой SignalR не должен ломать создание комнаты
+            logger.LogWarning(
+                ex,
+                "Не удалось добавить соединение {ConnectionId} в группу или разослать состояние комнаты {RoomId}.",
+                Context.ConnectionId,
+                room.RoomId);
+
+            var roomState = room.ToDto(levelLoader.TotalLevels);
+            var currentLevel = levelLoader.GetLevelDto(joinResult.Player.CurrentLevel);
+            return new JoinRoomResponse(true, null, roomState, currentLevel);
+        }
     }
 
     public async Task<JoinRoomResponse> JoinRoom(string roomId, string playerName)
@@ -86,20 +102,35 @@ public sealed class GameHub(
         var room = joinResult.Room;
 
         // Добавляем игрока в группу комнаты и уведомляем всех об обновлении списка
-        await Groups.AddToGroupAsync(Context.ConnectionId, room.RoomId);
+        try
+        {
+            await Groups.AddToGroupAsync(Context.ConnectionId, room.RoomId);
 
-        logger.LogInformation(
-            "Игрок вошёл в комнату: {PlayerName} -> {RoomId} (ConnectionId={ConnectionId}, игроков={PlayerCount}).",
-            joinResult.Player.Name,
-            room.RoomId,
-            Context.ConnectionId,
-            room.Players.Count);
+            logger.LogInformation(
+                "Игрок вошёл в комнату: {PlayerName} -> {RoomId} (ConnectionId={ConnectionId}, игроков={PlayerCount}).",
+                joinResult.Player.Name,
+                room.RoomId,
+                Context.ConnectionId,
+                room.Players.Count);
 
-        var roomState = room.ToDto(levelLoader.TotalLevels);
-        await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
+            var roomState = room.ToDto(levelLoader.TotalLevels);
+            await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
 
-        var currentLevel = levelLoader.GetLevelDto(joinResult.Player.CurrentLevel);
-        return new JoinRoomResponse(true, null, roomState, currentLevel);
+            var currentLevel = levelLoader.GetLevelDto(joinResult.Player.CurrentLevel);
+            return new JoinRoomResponse(true, null, roomState, currentLevel);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Не удалось добавить соединение {ConnectionId} в группу или разослать состояние комнаты {RoomId}.",
+                Context.ConnectionId,
+                room.RoomId);
+
+            var roomState = room.ToDto(levelLoader.TotalLevels);
+            var currentLevel = levelLoader.GetLevelDto(joinResult.Player.CurrentLevel);
+            return new JoinRoomResponse(true, null, roomState, currentLevel);
+        }
     }
 
     public async Task LeaveRoom()
@@ -107,27 +138,48 @@ public sealed class GameHub(
         var connectionId = Context.ConnectionId;
         var (room, removedPlayer) = roomManager.RemovePlayer(connectionId);
 
-        if (room is not null)
+        if (room is null)
+            return;
+
+        try
         {
             await Groups.RemoveFromGroupAsync(connectionId, room.RoomId);
-
-            logger.LogInformation(
-                "Игрок покинул комнату: {PlayerName} <- {RoomId} (ConnectionId={ConnectionId}, осталось={RemainingCount}).",
-                removedPlayer?.Name ?? "unknown",
-                room.RoomId,
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Не удалось удалить соединение {ConnectionId} из группы комнаты {RoomId} при выходе.",
                 connectionId,
-                room.Players.Count);
+                room.RoomId);
+        }
 
-            // Если в комнате ещё остались игроки, рассылаем им обновлённый состав
-            if (!room.Players.IsEmpty)
+        logger.LogInformation(
+            "Игрок покинул комнату: {PlayerName} <- {RoomId} (ConnectionId={ConnectionId}, осталось={RemainingCount}).",
+            removedPlayer?.Name ?? "unknown",
+            room.RoomId,
+            connectionId,
+            room.Players.Count);
+
+        // Если в комнате ещё остались игроки, рассылаем им обновлённый состав
+        if (!room.Players.IsEmpty)
+        {
+            try
             {
                 var roomState = room.ToDto(levelLoader.TotalLevels);
                 await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
             }
-            else
+            catch (Exception ex)
             {
-                logger.LogInformation("Комната {RoomId} опустела и удалена.", room.RoomId);
+                logger.LogWarning(
+                    ex,
+                    "Не удалось разослать RoomStateUpdated в комнату {RoomId} после выхода игрока.",
+                    room.RoomId);
             }
+        }
+        else
+        {
+            logger.LogInformation("Комната {RoomId} опустела и удалена.", room.RoomId);
         }
     }
 
@@ -138,7 +190,18 @@ public sealed class GameHub(
 
         if (room is not null)
         {
-            await Groups.RemoveFromGroupAsync(connectionId, room.RoomId);
+            try
+            {
+                await Groups.RemoveFromGroupAsync(connectionId, room.RoomId);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Не удалось удалить соединение {ConnectionId} из группы комнаты {RoomId} при отключении.",
+                    connectionId,
+                    room.RoomId);
+            }
 
             if (exception is null)
             {
@@ -162,8 +225,18 @@ public sealed class GameHub(
             // Уведомляем оставшихся участников о выходе игрока при обрыве соединения
             if (!room.Players.IsEmpty)
             {
-                var roomState = room.ToDto(levelLoader.TotalLevels);
-                await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
+                try
+                {
+                    var roomState = room.ToDto(levelLoader.TotalLevels);
+                    await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(
+                        ex,
+                        "Не удалось разослать RoomStateUpdated в комнату {RoomId} при отключении игрока.",
+                        room.RoomId);
+                }
             }
             else
             {
@@ -209,7 +282,6 @@ public sealed class GameHub(
         }
 
         // 4. Защита от гонок и двойного клика: не ждём в очереди, а сразу отклоняем повторный вызов.
-        // Важно: SubmitLock не утилизируется в RoomManager.RemovePlayer, чтобы не получить ObjectDisposedException в finally.
         if (!player.SubmitLock.Wait(0))
         {
             logger.LogDebug(
@@ -236,7 +308,7 @@ public sealed class GameHub(
                 return Reject("AlreadyFinished", "Вы уже прошли все уровни.");
             }
 
-            // 7. Проверяем серверный кулдаун 2 сек (используем UTC по аналогии с Room.CreatedAt)
+            // 7. Проверяем серверный кулдаун 2 сек
             var now = DateTime.UtcNow;
             var elapsed = now - player.LastSubmitTime;
             if (elapsed < SubmitCooldown)
@@ -248,7 +320,6 @@ public sealed class GameHub(
                     room.RoomId,
                     remainingSeconds);
 
-                // Статус "Cooldown" закреплён в разделе 5 ТЗ
                 return Reject(
                     "Cooldown",
                     $"Подождите {remainingSeconds:F1} сек. перед следующей отправкой.");
@@ -266,7 +337,7 @@ public sealed class GameHub(
                 return Reject("LevelNotFound", $"Уровень {player.CurrentLevel} не найден.");
             }
 
-            // Фиксируем момент отправки до старта песочницы, чтобы нельзя было спамить её при ошибках воркера
+            // Фиксируем момент отправки до старта песочницы
             player.LastSubmitTime = now;
 
             var request = new SandboxRequest(
@@ -281,12 +352,11 @@ public sealed class GameHub(
                 TimeLimitMs: levelConfig.TimeLimitMs > 0 ? levelConfig.TimeLimitMs : DefaultTimeLimitMs,
                 MemoryLimitMb: levelConfig.MemoryLimitMb > 0 ? levelConfig.MemoryLimitMb : DefaultMemoryLimitMb);
 
-            // 8. Вызываем песочницу (AST-валидация уже выполняется внутри SandboxExecutor.ExecuteAsync)
+            // 8. Вызываем песочницу
             var stopwatch = Stopwatch.StartNew();
             SandboxExecutionResult executionResult;
             try
             {
-                // При обрыве связи Context.ConnectionAborted заставит SandboxExecutor прибить дерево процессов воркера
                 executionResult = await sandboxExecutor.ExecuteAsync(request, Context.ConnectionAborted);
             }
             catch (OperationCanceledException) when (Context.ConnectionAborted.IsCancellationRequested)
@@ -339,7 +409,7 @@ public sealed class GameHub(
                     stopwatch.ElapsedMilliseconds);
             }
 
-            // 9. Защита от ложного Accepted на пустом списке тестов (в воркере outcomes.All(...) на пустом списке возвращает true)
+            // 9. Защита от ложного Accepted на пустом списке тестов
             if (executionResult.Success && executionResult.Outcomes.Count == 0)
             {
                 executionResult = new SandboxExecutionResult(
@@ -349,7 +419,7 @@ public sealed class GameHub(
                     Outcomes: []);
             }
 
-            // 10. Сбои самой инфраструктуры песочницы не списывают попытку игрока
+            // 10. Сбои инфраструктуры песочницы не списывают попытку игрока
             var isInfrastructureError = executionResult.Status is
                 "WorkerNotFound" or
                 "WorkerCrash" or
@@ -411,13 +481,11 @@ public sealed class GameHub(
                 {
                     try
                     {
-                        // Обновляем таблицу игроков в комнате (актуальное число попыток и уровень)
                         var roomState = room.ToDto(levelLoader.TotalLevels);
                         await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
                     }
                     catch (Exception ex)
                     {
-                        // Сбой рассылки не должен терять результат проверки для самого отправителя
                         logger.LogWarning(
                             ex,
                             "Не удалось разослать RoomStateUpdated для комнаты {RoomId}.",
@@ -426,7 +494,7 @@ public sealed class GameHub(
                 }
             }
 
-            // 11. Дополнительная защита S-05 на сервере: скрываем данные закрытых тестов перед отправкой клиенту
+            // 11. Дополнительная защита S-05 на сервере
             return new SubmissionResultDto(
                 Success: executionResult.Success,
                 Status: executionResult.Status,
@@ -437,7 +505,6 @@ public sealed class GameHub(
         }
         finally
         {
-            // Гарантированно освобождаем блокировку при любом исходе (успех, отказ, отмена, исключение)
             player.SubmitLock.Release();
         }
     }
