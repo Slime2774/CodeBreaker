@@ -13,8 +13,8 @@
             <!-- Шапка -->
             <RowDefinition Height="*"/>
             <!-- Основная область (Лево + Право) -->
-            <RowDefinition Height="150"/>
-            <!-- Нижняя лента событий -->
+            <RowDefinition Height="180"/>
+            <!-- Нижняя панель (вкладки: результаты + лента событий) -->
         </Grid.RowDefinitions>
 
         <!-- === ВЕРХНЯЯ ШАПКА === -->
@@ -162,23 +162,77 @@
             </Border>
         </Grid>
 
-        <!-- === НИЖНЯЯ ЛЕНТА СОБЫТИЙ === -->
-        <Border Grid.Row="2" Background="#000000" BorderBrush="#3E3E42" BorderThickness="1" CornerRadius="4">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                </Grid.RowDefinitions>
+        <!-- === НИЖНЯЯ ПАНЕЛЬ: ВКЛАДКИ (Результаты проверки + Лента событий) === -->
+        <Border Grid.Row="2" Background="#1E1E1E" BorderBrush="#3E3E42" BorderThickness="1" CornerRadius="4">
+            <TabControl Background="#1E1E1E" BorderThickness="0" Foreground="#CDD6F4">
+                <!-- Вкладка 1: Результаты проверки (из dev) -->
+                <TabItem Header="Результаты проверки">
+                    <ListBox x:Name="TestResultsListBox"
+                             Background="#1E1E1E"
+                             BorderThickness="0"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="Padding" Value="0"/>
+                                <Setter Property="Margin" Value="0,2"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <ContentPresenter/>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="#252526"
+                                        BorderBrush="{Binding AccentBrush}"
+                                        BorderThickness="3,0,0,0"
+                                        CornerRadius="3"
+                                        Padding="10,6">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding HeaderText}"
+                                                       Foreground="{Binding AccentBrush}"
+                                                       FontWeight="Bold"
+                                                       FontFamily="Consolas"
+                                                       FontSize="12"/>
+                                            <TextBlock Text="{Binding BadgeText}"
+                                                       Foreground="#AAAAAA"
+                                                       Margin="10,0,0,0"
+                                                       FontSize="11"
+                                                       VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding DetailsText}"
+                                                   Foreground="#DCDCDC"
+                                                   FontFamily="Consolas"
+                                                   FontSize="12"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </TabItem>
 
-                <TextBlock Grid.Row="0" Text="Лента событий комнаты" Foreground="Gray" 
-                           Margin="10,5" FontSize="12"/>
-
-                <ListBox x:Name="EventLogListBox" Grid.Row="1" 
-                         Background="Transparent" BorderThickness="0"
-                         Foreground="#CCCCCC" FontFamily="Consolas" FontSize="12"
-                         ScrollViewer.VerticalScrollBarVisibility="Auto">
-                </ListBox>
-            </Grid>
+                <!-- Вкладка 2: Живая лента событий комнаты -->
+                <TabItem Header="Лента событий комнаты">
+                    <Border Background="#000000" Margin="4" CornerRadius="3">
+                        <ListBox x:Name="EventLogListBox"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Foreground="#CCCCCC"
+                                 FontFamily="Consolas"
+                                 FontSize="12"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <!-- События будут добавляться сюда из кода -->
+                        </ListBox>
+                    </Border>
+                </TabItem>
+            </TabControl>
         </Border>
 
         <!-- === ИТОГОВЫЙ ЭКРАН РЕЗУЛЬТАТОВ (Оверлей) === -->
