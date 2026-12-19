@@ -118,8 +118,6 @@ namespace CodeBreaker.Client.Views
 
         private int FindTotalLevels()
         {
-            // Надёжнее всего взять из заголовка/последнего уровня,
-            // но у нас есть LevelsInfoTextBlock "Всего уровней: N"
             if (LevelsInfoTextBlock.Text.StartsWith("Всего уровней:", StringComparison.Ordinal)
                 && int.TryParse(LevelsInfoTextBlock.Text.Replace("Всего уровней:", "").Trim(), out var total))
             {
@@ -241,7 +239,20 @@ namespace CodeBreaker.Client.Views
             if (_resultsShown || ResultsOverlay.Visibility == Visibility.Visible)
                 return;
 
+            if (players is null || players.Count == 0)
+            {
+                players = _currentPlayers;
+            }
+
+            if (players is null || players.Count == 0)
+            {
+                LogEvent("Game", "⚠️ Нет данных игроков для итогового экрана.");
+                return;
+            }
+
             _resultsShown = true;
+
+            CodeEditor.Visibility = Visibility.Collapsed;
 
             var ordered = players
                 .OrderByDescending(p => p.IsFinished)
@@ -272,6 +283,7 @@ namespace CodeBreaker.Client.Views
                     ? $"Лучший результат: {first.Name} (уровень {first.CurrentLevel})"
                     : "Матч завершён.";
             }
+
 
             ResultsOverlay.Visibility = Visibility.Visible;
 
@@ -356,7 +368,10 @@ namespace CodeBreaker.Client.Views
                     TaskDescriptionText.Text = "Поздравляем! Вы успешно решили все задачи.";
                     SubmitCodeButton.IsEnabled = false;
 
-                    ShowResultsOverlay(_currentPlayers, winnerName: null);
+                    if (_currentPlayers.Count > 0)
+                    {
+                        ShowResultsOverlay(_currentPlayers, winnerName: null);
+                    }
                 }
                 else if (result.NextLevel is not null)
                 {
