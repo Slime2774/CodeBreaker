@@ -1,72 +1,85 @@
+using System.Text;
+using CodeBreaker.Server.Services;
 using CodeBreaker.Shared.Contracts;
 using CodeBreaker.Shared.Models;
-using CodeBreaker.Server.Services;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Logging;
 
 namespace CodeBreaker.Server.Hubs;
 
-public sealed class GameHub(IRoomManager roomManager) : Hub<IGameHubClient>, IGameHubServer
+public sealed class GameHub(
+    IRoomManager roomManager,
+    ISandboxExecutor sandboxExecutor,
+    ILevelLoader levelLoader,
+    ILogger<GameHub> logger) : Hub<IGameHubClient>, IGameHubServer
 {
+    // Максимальный размер отправляемого кода в байтах UTF-8 (требование S-06: 10 КБ = 10 240 байт)
+    private const int MaxCodeSizeBytes = 10 * 1024;
+
+    // Лимиты песочницы по умолчанию из ТЗ (раздел 3.2, требования S-03 и S-04)
+    private const int DefaultTimeLimitMs = 3000;
+    private const int DefaultMemoryLimitMb = 128;
+
+    // Минимальный интервал между повторными отправками кода от одного игрока (требование S-06)
+    private static readonly TimeSpan SubmitCooldown = TimeSpan.FromSeconds(2);
+
     public async Task<JoinRoomResponse> CreateRoom(string playerName)
     {
         if (string.IsNullOrWhiteSpace(playerName))
-        {
             return new JoinRoomResponse(false, "Имя игрока не может быть пустым.", null, null);
-        }
 
+        // Создаём комнату и сразу добавляем в неё создателя
         var room = roomManager.CreateRoom();
         var joinResult = roomManager.JoinRoom(room.RoomId, Context.ConnectionId, playerName);
 
         if (!joinResult.Success || joinResult.Room is null || joinResult.Player is null)
-        {
             return new JoinRoomResponse(false, joinResult.ErrorMessage ?? "Не удалось создать комнату.", null, null);
-        }
 
+        // Подключаем соединение к SignalR-группе комнаты и рассылаем стартовое состояние
         await Groups.AddToGroupAsync(Context.ConnectionId, room.RoomId);
 
-        var roomState = room.ToDto(totalLevels: 1);
+        var roomState = room.ToDto(levelLoader.TotalLevels);
         await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
 
-        return new JoinRoomResponse(true, null, roomState, null);
+        var currentLevel = levelLoader.GetLevelDto(joinResult.Player.CurrentLevel);
+        return new JoinRoomResponse(true, null, roomState, currentLevel);
     }
 
     public async Task<JoinRoomResponse> JoinRoom(string roomId, string playerName)
     {
         if (string.IsNullOrWhiteSpace(playerName))
-        {
             return new JoinRoomResponse(false, "Имя игрока не может быть пустым.", null, null);
-        }
 
         var joinResult = roomManager.JoinRoom(roomId, Context.ConnectionId, playerName);
 
         if (!joinResult.Success || joinResult.Room is null || joinResult.Player is null)
-        {
             return new JoinRoomResponse(false, joinResult.ErrorMessage, null, null);
-        }
 
         var room = joinResult.Room;
 
+        // Добавляем игрока в группу комнаты и уведомляем всех об обновлении списка
         await Groups.AddToGroupAsync(Context.ConnectionId, room.RoomId);
 
-        var roomState = room.ToDto(totalLevels: 1);
+        var roomState = room.ToDto(levelLoader.TotalLevels);
         await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
 
-        return new JoinRoomResponse(true, null, roomState, null);
+        var currentLevel = levelLoader.GetLevelDto(joinResult.Player.CurrentLevel);
+        return new JoinRoomResponse(true, null, roomState, currentLevel);
     }
 
     public async Task LeaveRoom()
     {
         var connectionId = Context.ConnectionId;
-
         var (room, _) = roomManager.RemovePlayer(connectionId);
 
         if (room is not null)
         {
             await Groups.RemoveFromGroupAsync(connectionId, room.RoomId);
 
+            // Если в комнате ещё остались игроки, рассылаем им обновлённый состав
             if (!room.Players.IsEmpty)
             {
-                var roomState = room.ToDto(totalLevels: 1);
+                var roomState = room.ToDto(levelLoader.TotalLevels);
                 await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
             }
         }
@@ -75,16 +88,16 @@ public sealed class GameHub(IRoomManager roomManager) : Hub<IGameHubClient>, IGa
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         var connectionId = Context.ConnectionId;
-
         var (room, _) = roomManager.RemovePlayer(connectionId);
 
         if (room is not null)
         {
             await Groups.RemoveFromGroupAsync(connectionId, room.RoomId);
 
+            // Уведомляем оставшихся участников о выходе игрока при обрыве соединения
             if (!room.Players.IsEmpty)
             {
-                var roomState = room.ToDto(totalLevels: 1);
+                var roomState = room.ToDto(levelLoader.TotalLevels);
                 await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
             }
         }
@@ -92,7 +105,194 @@ public sealed class GameHub(IRoomManager roomManager) : Hub<IGameHubClient>, IGa
         await base.OnDisconnectedAsync(exception);
     }
 
-    // ТУТ ОСТАВЛЯЕМ КАК БЫЛО (зона Участника 1)
-    public Task<SubmissionResultDto> SubmitCode(string code)
-        => throw new NotImplementedException("Реализуется в feature/server-submit-pipeline");
+    public async Task<SubmissionResultDto> SubmitCode(string code)
+    {
+        var connectionId = Context.ConnectionId;
+
+        // 1. Проверяем активную сессию игрока в комнате (раздел 3.3 ТЗ)
+        var (room, player) = roomManager.GetByConnectionId(connectionId);
+        if (room is null || player is null)
+        {
+            return Reject("NotInRoom", "Вы не находитесь в комнате.");
+        }
+
+        // 2. Отсекаем null/пустой код до захвата блокировки, чтобы не сбивать кулдаун
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return Reject("EmptyCode", "Код решения не может быть пустым.");
+        }
+
+        // 3. Проверяем лимит 10 КБ строго в байтах UTF-8 (кириллица занимает 2 байта на символ)
+        var codeSizeBytes = Encoding.UTF8.GetByteCount(code);
+        if (codeSizeBytes > MaxCodeSizeBytes)
+        {
+            return Reject(
+                "CodeTooLarge",
+                $"Размер кода превышает лимит {MaxCodeSizeBytes / 1024} КБ ({codeSizeBytes} байт).");
+        }
+
+        // 4. Защита от гонок и двойного клика: не ждём в очереди, а сразу отклоняем повторный вызов.
+        // Важно: SubmitLock не утилизируется в RoomManager.RemovePlayer, чтобы не получить ObjectDisposedException в finally.
+        if (!player.SubmitLock.Wait(0))
+        {
+            return Reject(
+                "SubmissionInProgress",
+                "Предыдущая отправка ещё проверяется. Дождитесь результата.");
+        }
+
+        try
+        {
+            // 5. Повторно проверяем, что игрок не успел выйти между GetByConnectionId и захватом замка
+            if (!room.Players.ContainsKey(connectionId))
+            {
+                return Reject("NotInRoom", "Вы не находитесь в комнате.");
+            }
+
+            // 6. Если игрок уже завершил все уровни, новые отправки не принимаем
+            if (player.IsFinished)
+            {
+                return Reject("AlreadyFinished", "Вы уже прошли все уровни.");
+            }
+
+            // 7. Проверяем серверный кулдаун 2 сек (используем UTC по аналогии с Room.CreatedAt)
+            var now = DateTime.UtcNow;
+            var elapsed = now - player.LastSubmitTime;
+            if (elapsed < SubmitCooldown)
+            {
+                var remainingSeconds = Math.Max(0.1, (SubmitCooldown - elapsed).TotalSeconds);
+                // Статус "Cooldown" закреплён в разделе 5 ТЗ
+                return Reject(
+                    "Cooldown",
+                    $"Подождите {remainingSeconds:F1} сек. перед следующей отправкой.");
+            }
+
+            // Фиксируем момент отправки до старта песочницы, чтобы нельзя было спамить её при ошибках воркера
+            player.LastSubmitTime = now;
+
+            // TODO(feature/server-level-loader): заменить заглушку загрузкой реального уровня из LevelLoader
+            var request = BuildSandboxRequest(code, player.CurrentLevel);
+
+            // 8. Вызываем песочницу (AST-валидация уже выполняется внутри SandboxExecutor.ExecuteAsync)
+            SandboxExecutionResult executionResult;
+            try
+            {
+                // При обрыве связи Context.ConnectionAborted заставит SandboxExecutor прибить дерево процессов воркера
+                executionResult = await sandboxExecutor.ExecuteAsync(request, Context.ConnectionAborted);
+            }
+            catch (OperationCanceledException) when (Context.ConnectionAborted.IsCancellationRequested)
+            {
+                return Reject("Cancelled", "Проверка прервана из-за отключения клиента.");
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(
+                    ex,
+                    "Ошибка при вызове ISandboxExecutor для игрока {PlayerName} (комната {RoomId}, уровень {Level}).",
+                    player.Name,
+                    room.RoomId,
+                    player.CurrentLevel);
+
+                return Reject("InternalError", "Внутренняя ошибка сервера при проверке решения.");
+            }
+
+            // 9. Защита от ложного Accepted на пустом списке тестов (в воркере outcomes.All(...) на пустом списке возвращает true)
+            if (executionResult.Success && executionResult.Outcomes.Count == 0)
+            {
+                executionResult = new SandboxExecutionResult(
+                    Success: false,
+                    Status: "LevelNotConfigured",
+                    Message: "Код прошёл проверку и скомпилировался, но для уровня ещё не подключены тесты.",
+                    Outcomes: []);
+            }
+
+            // 10. Сбои самой инфраструктуры песочницы не списывают попытку игрока
+            var isInfrastructureError = executionResult.Status is
+                "WorkerNotFound" or
+                "WorkerCrash" or
+                "ProtocolError" or
+                "WorkerError";
+
+            var isLevelNotConfigured = executionResult.Status == "LevelNotConfigured";
+
+            // Проверяем, не покинул ли игрок комнату за время работы воркера
+            var stillInRoom = room.Players.ContainsKey(connectionId);
+
+            if (!isInfrastructureError && !isLevelNotConfigured && stillInRoom)
+            {
+                player.Attempts++;
+
+                // TODO(feature/server-progress-broadcast):
+                // здесь Участник 3 обрабатывает executionResult.Success:
+                // инкремент CurrentLevel / выставление IsFinished, формирование nextLevel
+                // и рассылка Clients.Group(room.RoomId).PlayerSolvedLevel(player.Name, solvedLevel).
+
+                if (!Context.ConnectionAborted.IsCancellationRequested)
+                {
+                    try
+                    {
+                        // Обновляем таблицу игроков в комнате (актуальное число попыток)
+                        var roomState = room.ToDto(levelLoader.TotalLevels);
+                        await Clients.Group(room.RoomId).RoomStateUpdated(roomState);
+                    }
+                    catch (Exception ex)
+                    {
+                        // Сбой рассылки не должен терять результат проверки для самого отправителя
+                        logger.LogWarning(
+                            ex,
+                            "Не удалось разослать RoomStateUpdated для комнаты {RoomId}.",
+                            room.RoomId);
+                    }
+                }
+            }
+
+            // 11. Дополнительная защита S-05 на сервере: скрываем данные закрытых тестов перед отправкой клиенту
+            return new SubmissionResultDto(
+                Success: executionResult.Success,
+                Status: executionResult.Status,
+                Message: executionResult.Message,
+                Outcomes: SanitizeOutcomes(executionResult.Outcomes),
+                NextLevel: null,
+                GameCompleted: player.IsFinished);
+        }
+        finally
+        {
+            // Гарантированно освобождаем блокировку при любом исходе (успех, отказ, отмена, исключение)
+            player.SubmitLock.Release();
+        }
+    }
+
+    // Временная сборка запроса к песочнице до подключения загрузчика уровней из levels.json
+    private static SandboxRequest BuildSandboxRequest(string code, int levelId)
+    {
+        _ = levelId;
+        return new SandboxRequest(
+            PlayerCode: code,
+            MethodSignature: string.Empty,
+            SampleTests: [],
+            HiddenTests: [],
+            TimeLimitMs: DefaultTimeLimitMs,
+            MemoryLimitMb: DefaultMemoryLimitMb);
+    }
+
+    // Маскирует вход, фактический вывод и ожидание для закрытых тестов (IsHidden == true)
+    private static IReadOnlyList<TestOutcomeDto> SanitizeOutcomes(IReadOnlyList<TestOutcomeDto> outcomes)
+    {
+        if (outcomes.Count == 0)
+            return outcomes;
+
+        return outcomes
+            .Select(o => o.IsHidden
+                ? o with { Input = null, ActualOutput = null, ExpectedOutput = null }
+                : o)
+            .ToList();
+    }
+
+    // Единый хелпер формирования отказа без результатов тестов
+    private static SubmissionResultDto Reject(string status, string message) => new(
+        Success: false,
+        Status: status,
+        Message: message,
+        Outcomes: [],
+        NextLevel: null,
+        GameCompleted: false);
 }

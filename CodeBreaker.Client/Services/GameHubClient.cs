@@ -102,6 +102,14 @@ public sealed class GameHubClient : IAsyncDisposable
         await _connection.InvokeAsync(nameof(IGameHubServer.LeaveRoom));
     }
 
+    public async Task<SubmissionResultDto> SubmitCodeAsync(string code)
+    {
+        await ConnectAsync();
+        return await _connection.InvokeAsync<SubmissionResultDto>(
+            nameof(IGameHubServer.SubmitCode),
+            code);
+    }
+
     private static void RunOnUiThread(Action action)
     {
         var dispatcher = Application.Current?.Dispatcher;

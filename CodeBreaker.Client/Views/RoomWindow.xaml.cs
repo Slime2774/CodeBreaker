@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic; // Для List<string>
 using System.Linq; // Для LINQ (Except)
+using System.Threading.Tasks;
 using System.Windows;
 using CodeBreaker.Client.Services;
 using CodeBreaker.Shared.Models;
@@ -14,22 +15,41 @@ namespace CodeBreaker.Client.Views
 
         // Храним текущий список игроков, чтобы отслеживать кто вошел/вышел
         private IReadOnlyList<PlayerDto> _currentPlayers = new List<PlayerDto>();
+        private readonly LevelDto? _initialLevel;
+        private bool _isSubmitting;
+
+        private string _currentCode = """
+            public class Solution
+            {
+                public int Solve(int a, int b)
+                {
+                    // Напиши свой код здесь
+                    return a + b;
+                }
+            }
+            """;
 
         public RoomWindow(
             GameHubClient hubClient,
             INavigationService navigationService,
-            RoomStateDto initialState)
+            RoomStateDto initialState,
+            LevelDto? initialLevel = null)
         {
             InitializeComponent();
 
             _hubClient = hubClient;
             _navigationService = navigationService;
+            _initialLevel = initialLevel;
 
             // Подписка на события хаба
             _hubClient.RoomStateUpdated += OnRoomStateUpdated;
             _hubClient.ConnectionStatusChanged += OnConnectionStatusChanged;
-            // Если в GameHubClient есть событие PlayerSolvedLevel, подпишись и на него:
-            // _hubClient.PlayerSolvedLevel += OnPlayerSolvedLevel; 
+
+            // Подписка на события Monaco Editor
+            CodeEditor.CodeChanged += OnCodeChanged;
+            CodeEditor.SecurityOrBridgeError += OnEditorError;
+            CodeEditor.SubmitRequested += OnEditorSubmitRequested;
+            CodeEditor.SetValue(_currentCode, "csharp");
 
             LogEvent("System", "Окно комнаты инициализировано.");
 
@@ -39,9 +59,23 @@ namespace CodeBreaker.Client.Views
 
         // --- ОБРАБОТЧИКИ СОБЫТИЙ ---
 
+        private void OnCodeChanged(string code)
+        {
+            _currentCode = code;
+        }
+
+        private void OnEditorError(string error)
+        {
+            Dispatcher.Invoke(() => LogEvent("Monaco", error));
+        }
+
+        private void OnEditorSubmitRequested()
+        {
+            Dispatcher.Invoke(async () => await SubmitCurrentCodeAsync());
+        }
+
         private void OnRoomStateUpdated(RoomStateDto state)
         {
-            // Переключаемся в UI поток, так как событие может прийти из фона
             Dispatcher.Invoke(() => ApplyRoomState(state));
         }
 
@@ -52,7 +86,6 @@ namespace CodeBreaker.Client.Views
                 ConnectionStatusTextBlock.Text = $"Статус: {status}";
                 LogEvent("Network", status);
 
-                // Меняем цвет статуса
                 if (status.Contains("Connected") || status.Contains("Подключено"))
                     ConnectionStatusTextBlock.Foreground = System.Windows.Media.Brushes.LightGreen;
                 else if (status.Contains("Disconnected") || status.Contains("Отключено"))
@@ -62,41 +95,27 @@ namespace CodeBreaker.Client.Views
             });
         }
 
-        // Пример обработчика решения уровня (если он есть в твоем GameHubClient)
-        /*
-        private void OnPlayerSolvedLevel(string playerName, int levelId)
-        {
-            Dispatcher.Invoke(() => LogEvent("Game", $"🎉 Игрок {playerName} решил уровень {levelId}!"));
-        }
-        */
-
         // --- ЛОГИКА ИНТЕРФЕЙСА ---
 
         private void ApplyRoomState(RoomStateDto state)
         {
             if (state == null) return;
 
-            // 1. Обновляем шапку
             RoomIdTextBlock.Text = state.RoomId;
             LevelsInfoTextBlock.Text = $"Всего уровней: {state.TotalLevels}";
 
-            // 2. Обновляем список игроков
             PlayersListBox.ItemsSource = state.Players;
 
-            // 3. Логика ленты событий (кто вошел / кто вышел)
             DetectPlayerChanges(state.Players);
 
-            // Сохраняем текущее состояние для следующего сравнения
             _currentPlayers = state.Players;
         }
 
         private void DetectPlayerChanges(IReadOnlyList<PlayerDto> newPlayers)
         {
-            // Находим тех, кто есть в новом списке, но не было в старом (Вошли)
             var joined = newPlayers.Select(p => p.Name)
                                    .Except(_currentPlayers.Select(p => p.Name));
 
-            // Находим тех, кто был в старом, но нет в новом (Вышли)
             var left = _currentPlayers.Select(p => p.Name)
                                       .Except(newPlayers.Select(p => p.Name));
 
@@ -114,7 +133,6 @@ namespace CodeBreaker.Client.Views
 
             EventLogListBox.Items.Add(logEntry);
 
-            // Автопрокрутка вниз
             if (EventLogListBox.Items.Count > 0)
                 EventLogListBox.ScrollIntoView(EventLogListBox.Items[EventLogListBox.Items.Count - 1]);
         }
@@ -134,30 +152,80 @@ namespace CodeBreaker.Client.Views
             }
         }
 
-        private void SubmitCodeButton_Click(object sender, RoutedEventArgs e)
+        private async void SubmitCodeButton_Click(object sender, RoutedEventArgs e)
         {
-            // ЗАГЛУШКА НА НЕДЕЛЮ 1
-            // Реальная отправка кода будет на Неделе 2 через _hubClient.SubmitCodeAsync(...)
+            await SubmitCurrentCodeAsync();
+        }
 
-            string code = CodeEditorTextBox.Text;
+        private async Task SubmitCurrentCodeAsync()
+        {
+            if (_isSubmitting)
+                return;
+
+            var code = _currentCode;
             if (string.IsNullOrWhiteSpace(code))
             {
-                MessageBox.Show("Поле кода пустое!", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Warning);
+                LogEvent("Submit", "⚠️ Поле кода пустое. Напишите решение перед отправкой.");
                 return;
             }
 
-            LogEvent("Submit", "⏳ Отправка решения на сервер... (Заглушка)");
+            _isSubmitting = true;
+            SetSubmittingState(true);
 
-            // Эмуляция задержки проверки
-            System.Threading.Tasks.Task.Delay(1000).ContinueWith(_ =>
+            try
             {
-                Dispatcher.Invoke(() =>
+                LogEvent("Submit", "⏳ Отправка решения на проверку...");
+                var result = await _hubClient.SubmitCodeAsync(code);
+                LogSubmissionResult(result);
+            }
+            catch (Exception ex)
+            {
+                LogEvent("Error", $"Ошибка отправки: {ex.Message}");
+            }
+            finally
+            {
+                _isSubmitting = false;
+                SetSubmittingState(false);
+            }
+        }
+
+        private void SetSubmittingState(bool isSubmitting)
+        {
+            SubmitCodeButton.IsEnabled = !isSubmitting;
+            CodeEditor.SetReadOnly(isSubmitting);
+            SubmitStatusTextBlock.Text = isSubmitting
+                ? "Проверка решения... Пожалуйста, подождите."
+                : "Готов к отправке (Ctrl+Enter)";
+            SubmitStatusTextBlock.Foreground = isSubmitting
+                ? System.Windows.Media.Brushes.Yellow
+                : System.Windows.Media.Brushes.Gray;
+        }
+
+        private void LogSubmissionResult(SubmissionResultDto result)
+        {
+            if (result.Success)
+            {
+                LogEvent("Submit", $"✅ {result.Status}: {result.Message}");
+                if (result.GameCompleted)
+                    LogEvent("Game", "🏆 Вы прошли все уровни!");
+            }
+            else
+            {
+                LogEvent("Submit", $"❌ {result.Status}: {result.Message}");
+            }
+
+            foreach (var outcome in result.Outcomes)
+            {
+                if (outcome.IsHidden)
                 {
-                    LogEvent("Submit", "✅ Сервер принял код. Результат: Accepted (Фейк для демо).");
-                    MessageBox.Show("Код отправлен! (Это заглушка, песочница подключится на 2-й неделе)",
-                                    "Успех", MessageBoxButton.OK, MessageBoxImage.Information);
-                });
-            });
+                    LogEvent("Test", $"Тест #{outcome.TestIndex + 1} (скрытый): {(outcome.Passed ? "✅ Пройден" : "❌ Провален")}");
+                }
+                else
+                {
+                    var status = outcome.Passed ? "✅" : "❌";
+                    LogEvent("Test", $"{status} Тест #{outcome.TestIndex + 1}: вход={outcome.Input}, ожидалось={outcome.ExpectedOutput}, получено={outcome.ActualOutput}");
+                }
+            }
         }
 
         private async void LeaveRoomButton_Click(object sender, RoutedEventArgs e)
@@ -172,16 +240,19 @@ namespace CodeBreaker.Client.Views
                 LogEvent("Error", $"Ошибка при выходе: {ex.Message}");
             }
 
-            // Возврат на экран входа
             _navigationService.ShowLoginWindow();
-            this.Close(); // Закрываем текущее окно
+            this.Close();
         }
 
         protected override void OnClosed(EventArgs e)
         {
-            // Отписка от событий, чтобы избежать утечек памяти
             _hubClient.RoomStateUpdated -= OnRoomStateUpdated;
             _hubClient.ConnectionStatusChanged -= OnConnectionStatusChanged;
+            CodeEditor.CodeChanged -= OnCodeChanged;
+            CodeEditor.SecurityOrBridgeError -= OnEditorError;
+            CodeEditor.SubmitRequested -= OnEditorSubmitRequested;
+            CodeEditor.Dispose();
+
             base.OnClosed(e);
         }
     }
