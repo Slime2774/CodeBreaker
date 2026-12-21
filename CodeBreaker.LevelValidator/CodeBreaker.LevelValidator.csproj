@@ -9,6 +9,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\CodeBreaker.Shared\CodeBreaker.Shared.csproj" />
+		<ProjectReference Include="..\CodeBreaker.Sandbox\CodeBreaker.Sandbox.csproj" />
 	</ItemGroup>
 
 </Project>
