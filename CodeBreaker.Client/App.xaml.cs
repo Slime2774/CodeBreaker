@@ -5,23 +5,17 @@ namespace CodeBreaker.Client;
 
 public partial class App : Application
 {
-    private GameHubClient? _hubClient;
+    public NavigationService? Navigation { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        _hubClient = new GameHubClient("http://localhost:5000/gamehub");
-        var navigationService = new NavigationService(_hubClient);
-
-        navigationService.ShowLoginWindow();
+        // Ожидается, что GameHubClient реализует IGameHubLobbyClient и создаётся без зашитого URL
+        IGameHubLobbyClient hubClient = CreateHubClient();
+        Navigation = new NavigationService(hubClient, new ServerHealthChecker());
     }
 
-    protected override async void OnExit(ExitEventArgs e)
-    {
-        if (_hubClient is not null)
-            await _hubClient.DisposeAsync();
-
-        base.OnExit(e);
-    }
+    private static IGameHubLobbyClient CreateHubClient() =>
+        throw new NotImplementedException("Подключите ваш экземпляр GameHubClient из DI/контекста клиента.");
 }
