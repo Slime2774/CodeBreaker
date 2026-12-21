@@ -15,10 +15,15 @@ RUN dotnet publish CodeBreaker.Sandbox.Worker/CodeBreaker.Sandbox.Worker.csproj 
     --no-restore
 
 FROM mcr.microsoft.com/dotnet/runtime:10.0 AS runtime
-RUN useradd -m -u 1000 -s /usr/sbin/nologin worker
 WORKDIR /app
 
 COPY --from=build /app/publish .
+RUN chmod -R a+rX /app
+
+ENV DOTNET_EnableDiagnostics=0 \
+    DOTNET_gcServer=0 \
+    HOME=/tmp
+
 USER 1000:1000
 
 ENTRYPOINT ["dotnet", "CodeBreaker.Sandbox.Worker.dll"]
