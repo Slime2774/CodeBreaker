@@ -1,0 +1,61 @@
+namespace CodeBreaker.Client.Lobby;
+
+public sealed record OpenRoomItem(
+    string RoomId,
+    string GameMode,
+    string Difficulty,
+    int PlayersCount,
+    int MaxPlayers,
+    string Status);
+
+public sealed class LobbyCreateRoomForm
+{
+    public static IReadOnlyList<string> GameModes { get; } =
+        ["Race", "Sprint", "Blitz", "BattleRoyale"];
+
+    public static IReadOnlyList<string> Difficulties { get; } =
+        ["Easy", "Medium", "Hard", "Mix"];
+
+    public static IReadOnlyList<string> BracketModes { get; } =
+        ["AnyEven", "PowerOfTwoOnly"];
+
+    public string GameMode { get; set; } = "Race";
+    public string Difficulty { get; set; } = "Mix";
+    public int LevelCount { get; set; } = 5;
+    public int DurationMinutes { get; set; } = 15;
+    public string BracketMode { get; set; } = "AnyEven";
+    public bool AllowViewOpponentCode { get; set; }
+    public bool EnableFreeze { get; set; }
+
+    public bool IsBattleRoyale =>
+        string.Equals(GameMode, "BattleRoyale", StringComparison.OrdinalIgnoreCase);
+
+    public string? Validate()
+    {
+        if (LevelCount is < 1 or > 20)
+            return "Число уровней (или раундов) должно быть от 1 до 20.";
+
+        if (string.Equals(GameMode, "Sprint", StringComparison.OrdinalIgnoreCase))
+            DurationMinutes = 15;
+
+        if (DurationMinutes is < 0 or > 240)
+            return "Таймер матча должен быть от 0 до 240 минут.";
+
+        return null;
+    }
+
+    public static string? NormalizeRoomId(string? rawRoomId)
+    {
+        var code = (rawRoomId ?? string.Empty).Trim().ToUpperInvariant();
+        if (code.Length != 6)
+            return null;
+
+        foreach (var ch in code)
+        {
+            if (!char.IsAsciiLetterOrDigit(ch))
+                return null;
+        }
+
+        return code;
+    }
+}

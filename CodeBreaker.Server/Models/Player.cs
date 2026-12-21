@@ -11,6 +11,10 @@ public class Player
     public DateTime LastSubmitTime { get; set; } = DateTime.MinValue; // Время последней отправки игрока (в секундах)
     public bool IsFinished { get; set; } = false; //Флаг показывающий, завершил ли игрок уровень
     public SemaphoreSlim SubmitLock { get; } = new(1, 1); //Защита от 2 клика
+    public int Score { get; set; } // Очки игрока
+    public int PenaltySeconds { get; set; } // Штрафные секунды игрока
+    public int WrongAttempts { get; set; } // Количество неправильных попыток игрока
+    public int SolvedCount { get; set; } // Количество решенных уровней игрока
 
     //Конструктор класса Player
     public Player(string connectionId, string name)
