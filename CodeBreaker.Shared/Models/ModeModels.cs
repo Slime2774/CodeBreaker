@@ -1,4 +1,4 @@
-﻿namespace CodeBreaker.Shared.Models;
+namespace CodeBreaker.Shared.Models;
 
 public enum GameMode
 {
@@ -29,6 +29,14 @@ public sealed record MatchTimerDto(
     int TotalSeconds,
     int RoundNumber = 1,
     bool IsBoardFrozen = false);
+
+public sealed record OpenRoomDto(
+    string RoomId,
+    GameMode Mode,
+    string Difficulty,
+    int PlayersCount,
+    int MaxPlayers,
+    string Status);
 
 public sealed record RoomStateV4Dto(
     string RoomId,

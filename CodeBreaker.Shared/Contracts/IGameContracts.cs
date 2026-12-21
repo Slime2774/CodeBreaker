@@ -10,6 +10,8 @@ public interface IGameHubServer
     Task<JoinRoomResponse> CreateRoomWithSettings(string playerName, RoomSettingsDto? settings)
         => CreateRoom(playerName);
     Task StartMatch(string roomId) => Task.CompletedTask;
+    Task<IReadOnlyList<OpenRoomDto>> GetOpenRooms()
+        => Task.FromResult<IReadOnlyList<OpenRoomDto>>([]);
     Task LeaveRoom();
 }
 

@@ -127,7 +127,7 @@ public sealed class GameHubCooldownTests
         Assert.False(result.Success);
         Assert.Equal(1, player!.Attempts);
         Assert.Equal(1, player.WrongAttempts);
-        Assert.Equal(30, player.PenaltySeconds);
+        Assert.Equal(300, player.PenaltySeconds);
     }
 
     private static (GameHub Hub, MatchTimerService TimerService) CreateHub(

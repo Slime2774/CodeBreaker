@@ -1,17 +1,28 @@
+using System.Threading;
 using CodeBreaker.Shared.Models;
 
 namespace CodeBreaker.Server.Models;
 
 public sealed class RoomMatchState
 {
-    public RoomSettingsDto Settings { get; set; } = new(); // Настройки комнаты
-    public DateTimeOffset? EndsAtUtc { get; set; } // Время окончания матча в UTC
-    public int DurationSec { get; set; } = 900; // Продолжительность матча в секундах (по умолчанию 15 минут)
-    public int RoundNumber { get; set; } = 1; // Номер текущего раунда (начиная с 1)
-    public bool IsRunning { get; set; } // Флаг, указывающий, запущен ли матч
-    public bool IsBoardFrozen { get; set; } // Флаг, указывающий, заморожена ли доска (игровое поле)
-    public DateTimeOffset? FreezeUntilUtc { get; set; } // Время, до которого доска будет заморожена (если включена функция заморозки)
-    public bool IsExpired { get; set; } // Флаг, указывающий, истек ли матч (например, если время вышло или все игроки завершили игру)
+    public const int SprintFreezeThresholdSeconds = 120;
+
+    private int _matchFinishedSaved;
+
+    public RoomSettingsDto Settings { get; set; } = new();
+    public DateTimeOffset? EndsAtUtc { get; set; }
+    public int DurationSec { get; set; } = 900;
+    public int RoundNumber { get; set; } = 1;
+    public bool IsRunning { get; set; }
+    public bool IsBoardFrozen { get; set; }
+    public DateTimeOffset? FreezeUntilUtc { get; set; }
+    public bool IsExpired { get; set; }
+
+    public bool TryMarkMatchFinishedSaved() =>
+        Interlocked.Exchange(ref _matchFinishedSaved, 1) == 0;
+
+    public void ResetMatchFinishedFlag() =>
+        Interlocked.Exchange(ref _matchFinishedSaved, 0);
 
     public int GetRemainingSeconds(DateTimeOffset nowUtc)
     {
@@ -25,15 +36,20 @@ public sealed class RoomMatchState
         return Math.Max(0, diff);
     }
 
-    public bool IsFrozen(DateTimeOffset nowUtc) // Метод для проверки, заморожена ли доска в данный момент
+    public bool IsFrozen(DateTimeOffset nowUtc)
     {
-        if (!Settings.EnableFreeze)
+        if (!Settings.EnableFreeze || IsExpired)
             return false;
 
         if (FreezeUntilUtc is not null && nowUtc < FreezeUntilUtc.Value)
             return true;
 
-        return IsBoardFrozen;
+        if (IsBoardFrozen)
+            return true;
+
+        return IsRunning
+            && Settings.Mode == GameMode.Sprint
+            && GetRemainingSeconds(nowUtc) <= SprintFreezeThresholdSeconds;
     }
 
     public MatchTimerDto ToTimerDto(DateTimeOffset nowUtc) => new(
@@ -41,5 +57,5 @@ public sealed class RoomMatchState
         RemainingSeconds: GetRemainingSeconds(nowUtc),
         TotalSeconds: DurationSec,
         RoundNumber: RoundNumber,
-        IsBoardFrozen: IsFrozen(nowUtc)); // Метод для преобразования состояния матча в DTO (Data Transfer Object) для передачи клиенту
+        IsBoardFrozen: IsFrozen(nowUtc));
 }
