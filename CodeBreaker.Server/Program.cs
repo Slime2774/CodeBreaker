@@ -13,7 +13,12 @@ builder.Services.AddDbContext<CodeBreakerDbContext>(options =>
 builder.Services.AddSingleton<IRoomManager, RoomManager>();
 builder.Services.AddSingleton<ILevelLoader, LevelLoader>();
 builder.Services.AddSignalR();
-builder.Services.AddSingleton<ISandboxExecutor, SandboxExecutor>();
+var sandboxOptions = builder.Configuration
+    .GetSection(SandboxOptions.SectionName)
+    .Get<SandboxOptions>() ?? new SandboxOptions();
+builder.Services.AddSingleton(sandboxOptions);
+builder.Services.AddSingleton<ISandboxExecutor>(sp =>
+    new SandboxExecutor(sp.GetRequiredService<SandboxOptions>()));
 builder.Services.AddSingleton<MatchTimerService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<MatchTimerService>());
 builder.Services.AddScoped<IMatchHistoryService, MatchHistoryService>();
