@@ -27,3 +27,6 @@ jobs:
 
       - name: Run tests
         run: dotnet test CodeBreaker.slnx --configuration Release --no-build
+
+      - name: Validate levels.json
+        run: dotnet run --project CodeBreaker.LevelValidator --no-build --configuration Release -- --path ./levels.json
