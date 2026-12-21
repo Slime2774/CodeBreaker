@@ -1,0 +1,268 @@
+<Window x:Class="CodeBreaker.Client.Room.RoomWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="CodeBreaker — Комната"
+        Height="780"
+        Width="1280"
+        WindowStartupLocation="CenterScreen"
+        Background="#0D1117"
+        Foreground="#E6EDF3"
+        FontFamily="Segoe UI"
+        FontSize="14"
+        PreviewKeyDown="Window_PreviewKeyDown">
+
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="210" />
+        </Grid.RowDefinitions>
+
+        <!-- Верхняя шапка -->
+        <Border Grid.Row="0"
+                Background="#161B22"
+                BorderBrush="#30363D"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="12,8"
+                Margin="0,0,0,10">
+            <DockPanel LastChildFill="False">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <TextBlock x:Name="RoomIdText" Text="КОМНАТА: —" FontWeight="SemiBold" Margin="0,0,14,0" />
+                    <Border x:Name="ModeBadgeBorder"
+                            Background="#3B82F6"
+                            CornerRadius="4"
+                            Padding="10,4"
+                            Margin="0,0,10,0">
+                        <TextBlock x:Name="ModeBadgeText" Text="ГОНКА · УР. 1/5" Foreground="#FFFFFF" FontWeight="SemiBold" />
+                    </Border>
+                    <Border x:Name="FreezeBadge"
+                            Background="#1E1E1E"
+                            BorderBrush="#38BDF8"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="8,4"
+                            Visibility="Collapsed">
+                        <TextBlock Text="FREEZE" Foreground="#38BDF8" FontSize="12" FontWeight="SemiBold" />
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <TextBlock x:Name="SignalRStatusText"
+                               Text="SignalR: подключено"
+                               Foreground="#2EA043"
+                               VerticalAlignment="Center"
+                               Margin="0,0,12,0" />
+                    <Button x:Name="BoardToggleButton"
+                            Content="Ход матча (` / Tab)"
+                            Padding="12,6"
+                            Margin="0,0,8,0"
+                            Background="#1E1E1E"
+                            Foreground="#E6EDF3"
+                            BorderBrush="#30363D"
+                            BorderThickness="1"
+                            Cursor="Hand"
+                            Click="BoardToggleButton_Click" />
+                    <Button x:Name="LeaveRoomButton"
+                            Content="Выход"
+                            Padding="12,6"
+                            Background="#21262D"
+                            Foreground="#F85149"
+                            BorderBrush="#30363D"
+                            BorderThickness="1"
+                            Cursor="Hand"
+                            Click="LeaveRoomButton_Click" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Центральная зона: CodingWorkspace и оверлей хода матча (без перекрытия WebView2) -->
+        <Grid Grid.Row="1" Margin="0,0,0,10">
+            <Grid x:Name="CodingWorkspace">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="0.95*" MinWidth="300" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="1.55*" MinWidth="460" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Левая панель: только условие, сигнатура, лимиты и примеры (без таблицы игроков) -->
+                <Border Grid.Column="0"
+                        Background="#161B22"
+                        BorderBrush="#30363D"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="14">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock x:Name="ProblemTitleText" Text="Уровень 1" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <TextBlock x:Name="ProblemMetaText" Text="Easy · Лимит: 3000 мс / 128 МБ" Foreground="#8B949E" FontSize="12" Margin="0,0,0,10" />
+                            <TextBlock x:Name="ProblemDescriptionText" TextWrapping="Wrap" Margin="0,0,0,12" />
+
+                            <TextBlock Text="Сигнатура метода" Foreground="#8B949E" FontSize="12" Margin="0,0,0,4" />
+                            <Border Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,12">
+                                <TextBlock x:Name="MethodSignatureText" FontFamily="Consolas" TextWrapping="Wrap" />
+                            </Border>
+
+                            <TextBlock Text="Открытые примеры (SampleTests)" Foreground="#8B949E" FontSize="12" Margin="0,0,0,6" />
+                            <ItemsControl x:Name="SampleTestsList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">
+                                            <StackPanel>
+                                                <TextBlock FontFamily="Consolas" FontSize="12" TextWrapping="Wrap">
+                                                    <Run Text="Вход: " Foreground="#8B949E" />
+                                                    <Run Text="{Binding InputJson}" />
+                                                </TextBlock>
+                                                <TextBlock FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0">
+                                                    <Run Text="Ожидается: " Foreground="#8B949E" />
+                                                    <Run Text="{Binding ExpectedOutputJson}" />
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
+                <!-- Правая панель: редактор кода (место под Monaco/WebView2) + кнопки проверки -->
+                <Border Grid.Column="2"
+                        Background="#161B22"
+                        BorderBrush="#30363D"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="12">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                            <TextBlock Text="Редактор кода (C# · vs-dark)" Foreground="#8B949E" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock x:Name="CheckStatusText"
+                                       DockPanel.Dock="Right"
+                                       Text="Готово к проверке"
+                                       Foreground="#8B949E"
+                                       FontSize="12" />
+                        </DockPanel>
+
+                        <!-- Контейнер для Monaco Editor (WebView2) / запасной черновик -->
+                        <Border x:Name="EditorHostBorder"
+                                Grid.Row="1"
+                                Background="#1E1E1E"
+                                BorderBrush="#30363D"
+                                BorderThickness="1"
+                                CornerRadius="4">
+                            <TextBox x:Name="CodeDraftEditor"
+                                     AcceptsReturn="True"
+                                     AcceptsTab="True"
+                                     Background="#1E1E1E"
+                                     Foreground="#E6EDF3"
+                                     BorderThickness="0"
+                                     Padding="12"
+                                     FontFamily="Cascadia Mono, Consolas"
+                                     FontSize="14"
+                                     VerticalScrollBarVisibility="Auto"
+                                     HorizontalScrollBarVisibility="Auto" />
+                        </Border>
+
+                        <DockPanel Grid.Row="2" Margin="0,10,0,0" LastChildFill="False">
+                            <TextBlock DockPanel.Dock="Left"
+                                       VerticalAlignment="Center"
+                                       Foreground="#8B949E"
+                                       FontSize="12"
+                                       Text="Примеры — без штрафа · Отправка — Ctrl+Enter" />
+
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                <Button x:Name="RunSamplesButton"
+                                        Content="Запустить примеры"
+                                        Padding="14,8"
+                                        Margin="0,0,8,0"
+                                        Background="#21262D"
+                                        Foreground="#E6EDF3"
+                                        BorderBrush="#30363D"
+                                        BorderThickness="1"
+                                        Cursor="Hand"
+                                        Click="RunSamplesButton_Click" />
+                                <Button x:Name="SubmitCodeButton"
+                                        Content="Отправить (Ctrl+Enter)"
+                                        Padding="16,8"
+                                        Background="#2EA043"
+                                        Foreground="#FFFFFF"
+                                        BorderThickness="0"
+                                        FontWeight="SemiBold"
+                                        Cursor="Hand"
+                                        Click="SubmitCodeButton_Click" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- Панель «Ход матча» (переключается через Visibility, без перекрытия WebView2) -->
+            <Border x:Name="ModeBoardOverlay"
+                    Background="#161B22"
+                    BorderBrush="#30363D"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="20"
+                    Visibility="Collapsed">
+                <DockPanel LastChildFill="True">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                        <TextBlock Text="Ход матча (ModeBoardView)" FontSize="18" FontWeight="SemiBold" />
+                        <Button x:Name="CloseBoardButton"
+                                DockPanel.Dock="Right"
+                                Content="Закрыть (Esc / `)"
+                                Padding="12,6"
+                                Background="#21262D"
+                                Foreground="#E6EDF3"
+                                BorderBrush="#30363D"
+                                BorderThickness="1"
+                                Click="CloseBoardButton_Click" />
+                    </DockPanel>
+                    <TextBlock Text="Полноразмерное табло режима открыто. Нажмите ` или Esc для возврата в редактор."
+                               Foreground="#8B949E"
+                               TextWrapping="Wrap" />
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- Нижняя панель: 2 вкладки (Результаты проверки и Лента событий) -->
+        <Border Grid.Row="2"
+                Background="#161B22"
+                BorderBrush="#30363D"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="8">
+            <TabControl x:Name="BottomTabs" Background="#0D1117" BorderBrush="#30363D">
+                <TabItem Header="Результаты проверки">
+                    <ListView x:Name="ResultsList" Background="#0D1117" Foreground="#E6EDF3" BorderThickness="0">
+                        <ListView.View>
+                            <GridView>
+                                <GridViewColumn Header="Вход" DisplayMemberBinding="{Binding InputJson}" Width="220" />
+                                <GridViewColumn Header="Ожидалось" DisplayMemberBinding="{Binding ExpectedOutputJson}" Width="220" />
+                                <GridViewColumn Header="Факт" DisplayMemberBinding="{Binding ActualOutputJson}" Width="220" />
+                                <GridViewColumn Header="OK" DisplayMemberBinding="{Binding Passed}" Width="80" />
+                            </GridView>
+                        </ListView.View>
+                    </ListView>
+                </TabItem>
+
+                <TabItem Header="Лента событий">
+                    <ListView x:Name="FeedList" Background="#0D1117" Foreground="#E6EDF3" BorderThickness="0">
+                        <ListView.View>
+                            <GridView>
+                                <GridViewColumn Header="Время" DisplayMemberBinding="{Binding Timestamp}" Width="100" />
+                                <GridViewColumn Header="Тип" DisplayMemberBinding="{Binding Kind}" Width="110" />
+                                <GridViewColumn Header="Событие" DisplayMemberBinding="{Binding Text}" Width="820" />
+                            </GridView>
+                        </ListView.View>
+                    </ListView>
+                </TabItem>
+            </TabControl>
+        </Border>
+    </Grid>
+</Window>
