@@ -9,6 +9,8 @@ builder.Services.AddSingleton<IRoomManager, RoomManager>();
 builder.Services.AddSingleton<ILevelLoader, LevelLoader>();
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<ISandboxExecutor, SandboxExecutor>();
+builder.Services.AddSingleton<MatchTimerService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<MatchTimerService>());
 
 var app = builder.Build();
 
