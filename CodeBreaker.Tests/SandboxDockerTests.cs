@@ -13,7 +13,7 @@ public sealed class SandboxDockerTests
         var options = new SandboxOptions
         {
             Mode = SandboxMode.Docker,
-            DockerImage = "codebreaker-sandbox-worker:latest",
+            DockerImage = "codebreaker-sandbox-worker:v4",
             MemoryLimitMb = 128,
             Cpus = 0.5,
             PidsLimit = 64,
@@ -35,7 +35,7 @@ public sealed class SandboxDockerTests
         Assert.Contains("--user", args);
         Assert.Contains("--cap-drop=ALL", args);
         Assert.Contains("--security-opt=no-new-privileges", args);
-        Assert.Equal("codebreaker-sandbox-worker:latest", args[^1]);
+        Assert.Equal("codebreaker-sandbox-worker:v4", args[^1]);
     }
 
     [Fact]

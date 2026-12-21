@@ -12,7 +12,7 @@ public sealed class SandboxOptions
 
     public SandboxMode Mode { get; set; } = SandboxMode.Process;
     public string DockerExecutable { get; set; } = "docker";
-    public string DockerImage { get; set; } = "codebreaker-sandbox-worker:latest";
+    public string DockerImage { get; set; } = "codebreaker-sandbox-worker:v4";
     public int MemoryLimitMb { get; set; } = 128;
     public double Cpus { get; set; } = 0.5;
     public int PidsLimit { get; set; } = 64;

@@ -22,6 +22,12 @@ public sealed class GameHub(
     private const int MaxCodeSizeBytes = 10 * 1024;
     private const int DefaultTimeLimitMs = 3000;
     private const int DefaultMemoryLimitMb = 128;
+    private const int DefaultMaxRoomPlayers = 16;
+    private const int DefaultWrongAttemptPenaltySeconds = 300;
+    private const int StandardAcceptedScore = 100;
+    private const int BlitzAcceptedScore = 200;
+    private const int BlitzWrongAttemptPenaltyPercent = 10;
+    private const int BlitzWrongAttemptScorePenalty = BlitzAcceptedScore * BlitzWrongAttemptPenaltyPercent / 100;
     private static readonly TimeSpan SubmitCooldown = TimeSpan.FromSeconds(2);
 
     public async Task<JoinRoomResponse> CreateRoom(string playerName)
@@ -87,6 +93,41 @@ public sealed class GameHub(
         }
     }
 
+    public Task<IReadOnlyList<OpenRoomDto>> GetOpenRooms()
+    {
+        var rooms = roomManager.GetAllRooms();
+        var result = new List<OpenRoomDto>(rooms.Count);
+
+        foreach (var room in rooms)
+        {
+            var playersCount = room.Players.Count;
+            if (playersCount == 0)
+                continue;
+
+            var state = matchTimerService.GetState(room.RoomId);
+            if (state?.IsExpired == true)
+                continue;
+
+            var settings = state?.Settings ?? room.Settings;
+            var status = state?.IsRunning == true ? "InProgress" : "Waiting";
+
+            result.Add(new OpenRoomDto(
+                RoomId: room.RoomId,
+                Mode: settings.Mode,
+                Difficulty: settings.Difficulty,
+                PlayersCount: playersCount,
+                MaxPlayers: DefaultMaxRoomPlayers,
+                Status: status));
+        }
+
+        IReadOnlyList<OpenRoomDto> ordered = result
+            .OrderBy(r => r.Status == "Waiting" ? 0 : 1)
+            .ThenBy(r => r.RoomId, StringComparer.Ordinal)
+            .ToList();
+
+        return Task.FromResult(ordered);
+    }
+
     public async Task StartMatch(string roomId)
     {
         var room = roomManager.GetRoom(roomId);
@@ -103,7 +144,6 @@ public sealed class GameHub(
         room.IsBoardFrozen = false;
         room.FreezeUntilUtc = null;
 
-        // Создаём запись матча в SQLite при старте
         if (room.CurrentMatchId is null)
         {
             try
@@ -185,7 +225,7 @@ public sealed class GameHub(
     public async Task LeaveRoom()
     {
         var connectionId = Context.ConnectionId;
-        var (room, removedPlayer) = roomManager.RemovePlayer(connectionId);
+        var (room, _) = roomManager.RemovePlayer(connectionId);
 
         if (room is null)
             return;
@@ -220,7 +260,7 @@ public sealed class GameHub(
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         var connectionId = Context.ConnectionId;
-        var (room, removedPlayer) = roomManager.RemovePlayer(connectionId);
+        var (room, _) = roomManager.RemovePlayer(connectionId);
 
         if (room is not null)
         {
@@ -271,9 +311,7 @@ public sealed class GameHub(
             (timerState.IsRunning && timerState.GetRemainingSeconds(DateTimeOffset.UtcNow) <= 0);
 
         if (IsTimeExpired())
-        {
             return Reject("TimeExpired", "Время матча вышло.");
-        }
 
         if (string.IsNullOrWhiteSpace(code))
             return Reject("EmptyCode", "Код решения не может быть пустым.");
@@ -291,9 +329,7 @@ public sealed class GameHub(
         }
 
         if (!player.SubmitLock.Wait(0))
-        {
             return Reject("SubmissionInProgress", "Предыдущая отправка ещё проверяется. Дождитесь результата.");
-        }
 
         try
         {
@@ -377,7 +413,6 @@ public sealed class GameHub(
                     player.Name, room.RoomId, player.CurrentLevel, executionResult.Status, executionResult.Success, codeSizeBytes, stopwatch.ElapsedMilliseconds);
             }
 
-            // --- СОХРАНЕНИЕ ОТПРАВКИ В SQLITE (с привязкой к matchId) ---
             try
             {
                 var playerId = await matchHistory.GetOrCreatePlayerAsync(player.Name, CancellationToken.None);
@@ -395,7 +430,6 @@ public sealed class GameHub(
             {
                 logger.LogWarning(ex, "Не удалось сохранить отправку в SQLite.");
             }
-            // ------------------------------------------------------
 
             if (executionResult.Success && executionResult.Outcomes.Count == 0)
             {
@@ -416,7 +450,7 @@ public sealed class GameHub(
             if (!isInfrastructureError && !isLevelNotConfigured && stillInRoom)
             {
                 player.Attempts++;
-                ApplySubmissionOutcome(room, timerState, player, executionResult.Success);
+                ApplySubmissionOutcome(room, timerState, player, executionResult.Success, executionResult.Status);
 
                 if (executionResult.Success)
                 {
@@ -426,56 +460,19 @@ public sealed class GameHub(
                     {
                         player.IsFinished = true;
 
-                        // --- СОХРАНЕНИЕ МАТЧА В SQLITE ПРИ ЗАВЕРШЕНИИ ---
                         try
                         {
-                            int matchId;
-                            if (room.CurrentMatchId is int existingId)
-                            {
-                                matchId = existingId;
-                            }
-                            else
-                            {
-                                var match = await matchHistory.StartMatchAsync(
-                                    room.RoomId,
-                                    room.Settings.Mode.ToString(),
-                                    room.Settings.Difficulty,
-                                    JsonSerializer.Serialize(room.Settings),
-                                    DateTime.UtcNow,
-                                    CancellationToken.None);
-                                matchId = match.Id;
-                                room.CurrentMatchId = matchId;
-                            }
-
-                            var orderedPlayers = room.Players.Values
-                                .OrderByDescending(p => p.IsFinished)
-                                .ThenByDescending(p => p.CurrentLevel)
-                                .ThenBy(p => p.Attempts)
-                                .ToList();
-
-                            var participants = new List<MatchParticipantEntity>();
-                            var place = 1;
-                            foreach (var p in orderedPlayers)
-                            {
-                                var pId = await matchHistory.GetOrCreatePlayerAsync(p.Name, CancellationToken.None);
-                                participants.Add(new MatchParticipantEntity
-                                {
-                                    PlayerId = pId,
-                                    Place = place++,
-                                    Score = p.Score,
-                                    PenaltySeconds = p.PenaltySeconds,
-                                    Attempts = p.Attempts,
-                                    SolvedLevels = p.IsFinished ? totalLevels : Math.Max(0, p.CurrentLevel - 1)
-                                });
-                            }
-
-                            await matchHistory.FinishMatchAsync(matchId, participants, CancellationToken.None);
+                            await matchTimerService.SaveFinishedMatchAsync(
+                                room,
+                                timerState,
+                                totalLevels,
+                                matchHistory,
+                                CancellationToken.None);
                         }
                         catch (Exception ex)
                         {
                             logger.LogWarning(ex, "Не удалось сохранить матч в SQLite.");
                         }
-                        // --------------------------------------------------
 
                         logger.LogInformation(
                             "Игрок прошёл все уровни: {PlayerName}, комната {RoomId}, попыток={Attempts}.",
@@ -553,27 +550,43 @@ public sealed class GameHub(
         return s with { LevelCount = levelCount, DurationSec = duration };
     }
 
-    private static void ApplySubmissionOutcome(Room room, RoomMatchState state, Player player, bool isAccepted)
+    private static void ApplySubmissionOutcome(
+        Room room,
+        RoomMatchState state,
+        Player player,
+        bool isAccepted,
+        string status)
     {
         var now = DateTimeOffset.UtcNow;
 
         if (isAccepted)
         {
             player.SolvedCount++;
-            player.Score += state.Settings.Mode == GameMode.Blitz ? 200 : 100;
+            player.Score += state.Settings.Mode == GameMode.Blitz
+                ? BlitzAcceptedScore
+                : StandardAcceptedScore;
 
-            if (state.Settings.EnableFreeze && state.IsRunning && state.GetRemainingSeconds(now) <= 60)
+            if (state.IsFrozen(now))
             {
                 state.IsBoardFrozen = true;
                 room.IsBoardFrozen = true;
             }
+
+            return;
+        }
+
+        if (string.Equals(status, "CompilationError", StringComparison.Ordinal))
+            return;
+
+        player.WrongAttempts++;
+
+        if (state.Settings.Mode == GameMode.Blitz)
+        {
+            player.Score = Math.Max(0, player.Score - BlitzWrongAttemptScorePenalty);
         }
         else
         {
-            player.WrongAttempts++;
-            player.PenaltySeconds += 30;
-            if (state.Settings.Mode == GameMode.Blitz)
-                player.Score = Math.Max(0, player.Score - 50);
+            player.PenaltySeconds += DefaultWrongAttemptPenaltySeconds;
         }
     }
 
