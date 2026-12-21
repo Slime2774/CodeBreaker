@@ -24,6 +24,7 @@ public class MatchEntity
     public string Status { get; set; } = "InProgress";
 
     public List<MatchParticipantEntity> Participants { get; set; } = new();
+    public List<SubmissionEntity> Submissions { get; set; } = new();
 }
 
 public class MatchParticipantEntity
@@ -47,6 +48,9 @@ public class SubmissionEntity
     public int Id { get; set; }
     public int PlayerId { get; set; }
     public PlayerEntity? Player { get; set; }
+
+    public int? MatchId { get; set; }
+    public MatchEntity? Match { get; set; }
 
     public string RoomId { get; set; } = string.Empty;
     public int LevelId { get; set; }

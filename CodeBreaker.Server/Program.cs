@@ -28,7 +28,7 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<CodeBreakerDbContext>();
-    db.Database.EnsureCreated();
+    db.Database.Migrate();
 
     var levelLoader = scope.ServiceProvider.GetRequiredService<ILevelLoader>();
     await levelLoader.InitializeAsync();

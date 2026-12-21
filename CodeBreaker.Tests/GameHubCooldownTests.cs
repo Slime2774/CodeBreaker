@@ -206,15 +206,29 @@ public sealed class GameHubCooldownTests
             => Task.FromResult(1);
 
         public Task<MatchEntity> StartMatchAsync(
-            string roomId, string mode, string difficulty, string settingsJson, CancellationToken ct = default)
+            string roomId,
+            string mode,
+            string difficulty,
+            string settingsJson,
+            DateTime startedAt,
+            CancellationToken ct = default)
             => Task.FromResult(new MatchEntity());
 
         public Task FinishMatchAsync(
-            int matchId, IReadOnlyList<MatchParticipantEntity> participants, CancellationToken ct = default)
+            int matchId,
+            IReadOnlyList<MatchParticipantEntity> participants,
+            CancellationToken ct = default)
             => Task.CompletedTask;
 
         public Task SaveSubmissionAsync(
-            int playerId, string roomId, int levelId, string code, string status, long durationMs, CancellationToken ct = default)
+            int playerId,
+            string roomId,
+            int levelId,
+            string code,
+            string status,
+            long durationMs,
+            int? matchId = null,
+            CancellationToken ct = default)
             => Task.CompletedTask;
     }
 
@@ -250,6 +264,8 @@ public sealed class GameHubCooldownTests
     {
         public Task RoomStateUpdated(RoomStateDto state) => Task.CompletedTask;
         public Task PlayerSolvedLevel(string playerName, int levelId) => Task.CompletedTask;
+        public Task RoomStateV4Updated(RoomStateV4Dto state) => Task.CompletedTask;
+        public Task TimerTick(MatchTimerDto timer) => Task.CompletedTask;
     }
 
     private sealed class FakeGroupManager : IGroupManager

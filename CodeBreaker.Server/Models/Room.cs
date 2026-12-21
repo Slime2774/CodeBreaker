@@ -10,6 +10,7 @@ public class Room
     public ConcurrentDictionary<string, Player> Players { get; } = new();
 
     public RoomSettingsDto Settings { get; set; } = new();
+    public int? CurrentMatchId { get; set; }
     public DateTimeOffset? MatchEndsAtUtc { get; set; }
     public int DurationSec { get; set; } = 900;
     public int RoundNumber { get; set; } = 1;

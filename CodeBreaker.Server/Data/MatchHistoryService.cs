@@ -17,10 +17,17 @@ public sealed class MatchHistoryService(CodeBreakerDbContext db) : IMatchHistory
         var player = new PlayerEntity { Nickname = nickname };
         db.Players.Add(player);
         await db.SaveChangesAsync(ct);
+
+        db.PlayerStats.Add(new PlayerStatsEntity
+        {
+            PlayerId = player.Id
+        });
+        await db.SaveChangesAsync(ct);
+
         return player.Id;
     }
 
-    public async Task<MatchEntity> StartMatchAsync(string roomId, string mode, string difficulty, string settingsJson, CancellationToken ct = default)
+    public async Task<MatchEntity> StartMatchAsync(string roomId, string mode, string difficulty, string settingsJson, DateTime startedAt, CancellationToken ct = default)
     {
         var match = new MatchEntity
         {
@@ -28,7 +35,7 @@ public sealed class MatchHistoryService(CodeBreakerDbContext db) : IMatchHistory
             GameMode = mode,
             Difficulty = difficulty,
             SettingsJson = settingsJson,
-            StartedAt = DateTime.UtcNow,
+            StartedAt = startedAt,
             Status = "InProgress"
         };
         db.Matches.Add(match);
@@ -51,13 +58,36 @@ public sealed class MatchHistoryService(CodeBreakerDbContext db) : IMatchHistory
         }
 
         await db.SaveChangesAsync(ct);
+
+        foreach (var p in participants)
+        {
+            var stats = await db.PlayerStats.FirstOrDefaultAsync(s => s.PlayerId == p.PlayerId, ct);
+            if (stats is null)
+            {
+                stats = new PlayerStatsEntity { PlayerId = p.PlayerId };
+                db.PlayerStats.Add(stats);
+            }
+
+            stats.TotalMatches++;
+            if (p.Place == 1) stats.Wins++;
+            stats.UniqueSolvedTasks = Math.Max(stats.UniqueSolvedTasks, p.SolvedLevels);
+
+            var points = p.SolvedLevels * 10;
+            if (p.Place == 1) points += 50;
+            else if (p.Place == 2) points += 30;
+            else if (p.Place == 3) points += 20;
+            stats.LeaderboardPoints += points;
+        }
+
+        await db.SaveChangesAsync(ct);
     }
 
-    public async Task SaveSubmissionAsync(int playerId, string roomId, int levelId, string code, string status, long durationMs, CancellationToken ct = default)
+    public async Task SaveSubmissionAsync(int playerId, string roomId, int levelId, string code, string status, long durationMs, int? matchId = null, CancellationToken ct = default)
     {
         db.Submissions.Add(new SubmissionEntity
         {
             PlayerId = playerId,
+            MatchId = matchId,
             RoomId = roomId,
             LevelId = levelId,
             Code = code,
