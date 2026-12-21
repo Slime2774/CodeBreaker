@@ -8,7 +8,8 @@ public interface IGameHubServer
     Task<JoinRoomResponse> JoinRoom(string roomId, string playerName);
     Task<SubmissionResultDto> SubmitCode(string code);
     Task<JoinRoomResponse> CreateRoomWithSettings(string playerName, RoomSettingsDto? settings)
-    => CreateRoom(playerName);
+        => CreateRoom(playerName);
+    Task StartMatch(string roomId) => Task.CompletedTask;
     Task LeaveRoom();
 }
 
@@ -18,7 +19,6 @@ public interface IGameHubClient
     Task PlayerSolvedLevel(string playerName, int levelId);
     Task TimerTick(MatchTimerDto timer) => Task.CompletedTask;
     Task RoomStateV4Updated(RoomStateV4Dto state) => Task.CompletedTask;
-    Task StartMatch(string roomId) => Task.CompletedTask;
 }
 
 public interface ISandboxExecutor
