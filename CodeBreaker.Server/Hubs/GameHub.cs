@@ -1,10 +1,11 @@
-using System.Diagnostics;
-using System.Text;
+using CodeBreaker.Server.Data;
 using CodeBreaker.Server.Services;
 using CodeBreaker.Shared.Contracts;
 using CodeBreaker.Shared.Models;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging;
+using System.Diagnostics;
+using System.Text;
 
 namespace CodeBreaker.Server.Hubs;
 
@@ -12,6 +13,7 @@ public sealed class GameHub(
     IRoomManager roomManager,
     ISandboxExecutor sandboxExecutor,
     ILevelLoader levelLoader,
+    IMatchHistoryService matchHistory,
     ILogger<GameHub> logger) : Hub<IGameHubClient>, IGameHubServer
 {
     // Максимальный размер отправляемого кода в байтах UTF-8 (требование S-06: 10 КБ = 10 240 байт)
@@ -23,6 +25,8 @@ public sealed class GameHub(
 
     // Минимальный интервал между повторными отправками кода от одного игрока (требование S-06)
     private static readonly TimeSpan SubmitCooldown = TimeSpan.FromSeconds(2);
+
+
 
     public async Task<JoinRoomResponse> CreateRoom(string playerName)
     {
@@ -281,7 +285,7 @@ public sealed class GameHub(
                 $"Размер кода превышает лимит {MaxCodeSizeBytes / 1024} КБ ({codeSizeBytes} байт).");
         }
 
-        // 4. Защита от гонок и двойного клика: не ждём в очереди, а сразу отклоняем повторный вызов.
+        // 4. Защита от гонок и двойного клика
         if (!player.SubmitLock.Wait(0))
         {
             logger.LogDebug(
@@ -296,13 +300,13 @@ public sealed class GameHub(
 
         try
         {
-            // 5. Повторно проверяем, что игрок не успел выйти между GetByConnectionId и захватом замка
+            // 5. Повторно проверяем, что игрок не успел выйти
             if (!room.Players.ContainsKey(connectionId))
             {
                 return Reject("NotInRoom", "Вы не находитесь в комнате.");
             }
 
-            // 6. Если игрок уже завершил все уровни, новые отправки не принимаем
+            // 6. Если игрок уже завершил все уровни
             if (player.IsFinished)
             {
                 return Reject("AlreadyFinished", "Вы уже прошли все уровни.");
@@ -314,12 +318,6 @@ public sealed class GameHub(
             if (elapsed < SubmitCooldown)
             {
                 var remainingSeconds = Math.Max(0.1, (SubmitCooldown - elapsed).TotalSeconds);
-                logger.LogInformation(
-                    "Сработал кулдаун: игрок {PlayerName}, комната {RoomId}, осталось={RemainingSeconds:F1}с.",
-                    player.Name,
-                    room.RoomId,
-                    remainingSeconds);
-
                 return Reject(
                     "Cooldown",
                     $"Подождите {remainingSeconds:F1} сек. перед следующей отправкой.");
@@ -362,52 +360,34 @@ public sealed class GameHub(
             catch (OperationCanceledException) when (Context.ConnectionAborted.IsCancellationRequested)
             {
                 stopwatch.Stop();
-                logger.LogInformation(
-                    "Проверка отменена из-за отключения клиента: игрок {PlayerName}, комната {RoomId}, уровень {Level}, время={ElapsedMs}мс.",
-                    player.Name,
-                    room.RoomId,
-                    player.CurrentLevel,
-                    stopwatch.ElapsedMilliseconds);
                 return Reject("Cancelled", "Проверка прервана из-за отключения клиента.");
             }
             catch (Exception ex)
             {
                 stopwatch.Stop();
-                logger.LogError(
-                    ex,
-                    "Ошибка при вызове ISandboxExecutor для игрока {PlayerName} (комната {RoomId}, уровень {Level}, время={ElapsedMs}мс).",
-                    player.Name,
-                    room.RoomId,
-                    player.CurrentLevel,
-                    stopwatch.ElapsedMilliseconds);
-
+                logger.LogError(ex, "Ошибка при вызове ISandboxExecutor для игрока {PlayerName} (комната {RoomId}, уровень {Level}).", player.Name, room.RoomId, player.CurrentLevel);
                 return Reject("InternalError", "Внутренняя ошибка сервера при проверке решения.");
             }
             stopwatch.Stop();
 
-            if (executionResult.Status == "SecurityViolation")
+            // --- СОХРАНЕНИЕ ОТПРАВКИ В SQLITE ---
+            try
             {
-                logger.LogWarning(
-                    "Нарушение безопасности (SecurityViolation): игрок {PlayerName}, комната {RoomId}, уровень {Level}, размер={CodeSizeBytes} байт, время={ElapsedMs}мс, причина={Message}",
-                    player.Name,
+                var playerId = await matchHistory.GetOrCreatePlayerAsync(player.Name, CancellationToken.None);
+                await matchHistory.SaveSubmissionAsync(
+                    playerId,
                     room.RoomId,
                     player.CurrentLevel,
-                    codeSizeBytes,
-                    stopwatch.ElapsedMilliseconds,
-                    executionResult.Message);
-            }
-            else
-            {
-                logger.LogInformation(
-                    "Проверка завершена: игрок {PlayerName}, комната {RoomId}, уровень {Level}, статус={Status}, успех={Success}, размер={CodeSizeBytes} байт, время={ElapsedMs}мс.",
-                    player.Name,
-                    room.RoomId,
-                    player.CurrentLevel,
+                    code,
                     executionResult.Status,
-                    executionResult.Success,
-                    codeSizeBytes,
-                    stopwatch.ElapsedMilliseconds);
+                    stopwatch.ElapsedMilliseconds,
+                    CancellationToken.None);
             }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Не удалось сохранить отправку в SQLite.");
+            }
+            // -------------------------------------
 
             // 9. Защита от ложного Accepted на пустом списке тестов
             if (executionResult.Success && executionResult.Outcomes.Count == 0)
@@ -419,16 +399,10 @@ public sealed class GameHub(
                     Outcomes: []);
             }
 
-            // 10. Сбои инфраструктуры песочницы не списывают попытку игрока
-            var isInfrastructureError = executionResult.Status is
-                "WorkerNotFound" or
-                "WorkerCrash" or
-                "ProtocolError" or
-                "WorkerError";
-
+            // 10. Сбои инфраструктуры песочницы не списывают попытку
+            var isInfrastructureError = executionResult.Status is "WorkerNotFound" or "WorkerCrash" or "ProtocolError" or "WorkerError";
             var isLevelNotConfigured = executionResult.Status == "LevelNotConfigured";
 
-            // Проверяем, не покинул ли игрок комнату за время работы воркера
             var stillInRoom = room.Players.ContainsKey(connectionId);
             LevelDto? nextLevel = null;
 
@@ -443,22 +417,41 @@ public sealed class GameHub(
                     if (solvedLevel >= levelLoader.TotalLevels)
                     {
                         player.IsFinished = true;
+
+                        // --- СОХРАНЕНИЕ МАТЧА В SQLITE ПРИ ЗАВЕРШЕНИИ ---
+                        try
+                        {
+                            var match = await matchHistory.StartMatchAsync(room.RoomId, "Race", "Mix", "{}", CancellationToken.None);
+                            var participants = new List<CodeBreaker.Server.Data.MatchParticipantEntity>();
+                            foreach (var p in room.Players.Values)
+                            {
+                                var pId = await matchHistory.GetOrCreatePlayerAsync(p.Name, CancellationToken.None);
+                                participants.Add(new CodeBreaker.Server.Data.MatchParticipantEntity
+                                {
+                                    PlayerId = pId,
+                                    Place = 0,
+                                    Score = 0,
+                                    PenaltySeconds = 0,
+                                    Attempts = p.Attempts,
+                                    SolvedLevels = p.IsFinished ? levelLoader.TotalLevels : p.CurrentLevel - 1
+                                });
+                            }
+                            await matchHistory.FinishMatchAsync(match.Id, participants, CancellationToken.None);
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogWarning(ex, "Не удалось сохранить матч в SQLite.");
+                        }
+                        // ------------------------------------------------
+
                         logger.LogInformation(
                             "Игрок прошёл все уровни: {PlayerName}, комната {RoomId}, попыток={Attempts}.",
-                            player.Name,
-                            room.RoomId,
-                            player.Attempts);
+                            player.Name, room.RoomId, player.Attempts);
                     }
                     else
                     {
                         player.CurrentLevel++;
                         nextLevel = levelLoader.GetLevelDto(player.CurrentLevel);
-                        logger.LogInformation(
-                            "Повышение уровня: {PlayerName}, комната {RoomId}, решён={SolvedLevel} -> следующий={NextLevel}.",
-                            player.Name,
-                            room.RoomId,
-                            solvedLevel,
-                            player.CurrentLevel);
                     }
 
                     if (!Context.ConnectionAborted.IsCancellationRequested)
@@ -469,10 +462,7 @@ public sealed class GameHub(
                         }
                         catch (Exception ex)
                         {
-                            logger.LogWarning(
-                                ex,
-                                "Не удалось разослать PlayerSolvedLevel для комнаты {RoomId}.",
-                                room.RoomId);
+                            logger.LogWarning(ex, "Не удалось разослать PlayerSolvedLevel для комнаты {RoomId}.", room.RoomId);
                         }
                     }
                 }
@@ -486,15 +476,11 @@ public sealed class GameHub(
                     }
                     catch (Exception ex)
                     {
-                        logger.LogWarning(
-                            ex,
-                            "Не удалось разослать RoomStateUpdated для комнаты {RoomId}.",
-                            room.RoomId);
+                        logger.LogWarning(ex, "Не удалось разослать RoomStateUpdated для комнаты {RoomId}.", room.RoomId);
                     }
                 }
             }
 
-            // 11. Дополнительная защита S-05 на сервере
             return new SubmissionResultDto(
                 Success: executionResult.Success,
                 Status: executionResult.Status,
@@ -508,7 +494,6 @@ public sealed class GameHub(
             player.SubmitLock.Release();
         }
     }
-
     // Маскирует вход, фактический вывод и ожидание для закрытых тестов (IsHidden == true)
     private static IReadOnlyList<TestOutcomeDto> SanitizeOutcomes(IReadOnlyList<TestOutcomeDto> outcomes)
     {
