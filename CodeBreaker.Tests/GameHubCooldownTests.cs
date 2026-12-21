@@ -1,4 +1,5 @@
 ﻿using System.Security.Claims;
+using CodeBreaker.Server.Data;
 using CodeBreaker.Server.Hubs;
 using CodeBreaker.Server.Models;
 using CodeBreaker.Server.Services;
@@ -71,6 +72,7 @@ public sealed class GameHubCooldownTests
             roomManager,
             sandboxExecutor,
             new FakeLevelLoader(),
+            new FakeMatchHistoryService(),
             NullLogger<GameHub>.Instance)
         {
             Context = new FakeHubCallerContext("conn-1"),
@@ -114,6 +116,24 @@ public sealed class GameHubCooldownTests
         public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
         public LevelConfig? GetLevelConfig(int levelId) => levelId == 1 ? Level1 : null;
         public LevelDto? GetLevelDto(int levelId) => levelId == 1 ? Level1.ToDto() : null;
+    }
+
+    private sealed class FakeMatchHistoryService : IMatchHistoryService
+    {
+        public Task<int> GetOrCreatePlayerAsync(string nickname, CancellationToken ct = default)
+            => Task.FromResult(1);
+
+        public Task<MatchEntity> StartMatchAsync(
+            string roomId, string mode, string difficulty, string settingsJson, CancellationToken ct = default)
+            => Task.FromResult(new MatchEntity());
+
+        public Task FinishMatchAsync(
+            int matchId, IReadOnlyList<MatchParticipantEntity> participants, CancellationToken ct = default)
+            => Task.CompletedTask;
+
+        public Task SaveSubmissionAsync(
+            int playerId, string roomId, int levelId, string code, string status, long durationMs, CancellationToken ct = default)
+            => Task.CompletedTask;
     }
 
     private sealed class FakeHubCallerContext(string connectionId) : HubCallerContext
