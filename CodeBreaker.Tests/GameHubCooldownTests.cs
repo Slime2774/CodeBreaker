@@ -21,7 +21,7 @@ public sealed class GameHubCooldownTests
         var (_, _, _, player) = roomManager.JoinRoom(room.RoomId, "conn-1", "Alice");
         player!.LastSubmitTime = DateTime.UtcNow;
 
-        var hub = CreateHub(roomManager, new FakeSandboxExecutor());
+        var (hub, _) = CreateHub(roomManager, new FakeSandboxExecutor());
         var result = await hub.SubmitCode("public class Solution { public int Solve(int a, int b) => a + b; }");
 
         Assert.False(result.Success);
@@ -37,7 +37,7 @@ public sealed class GameHubCooldownTests
         player!.LastSubmitTime = DateTime.UtcNow - TimeSpan.FromSeconds(3);
 
         var sandbox = new FakeSandboxExecutor();
-        var hub = CreateHub(roomManager, sandbox);
+        var (hub, _) = CreateHub(roomManager, sandbox);
 
         var result = await hub.SubmitCode("public class Solution { public int Solve(int a, int b) => a + b; }");
 
@@ -45,6 +45,7 @@ public sealed class GameHubCooldownTests
         Assert.True(result.Success);
         Assert.Equal("Accepted", result.Status);
         Assert.Equal(1, player.Attempts);
+        Assert.Equal(1, player.SolvedCount);
     }
 
     [Fact]
@@ -55,7 +56,7 @@ public sealed class GameHubCooldownTests
         roomManager.JoinRoom(room.RoomId, "conn-1", "Alice");
 
         var sandbox = new FakeSandboxExecutor();
-        var hub = CreateHub(roomManager, sandbox);
+        var (hub, _) = CreateHub(roomManager, sandbox);
 
         var oversizedCode = new string('a', 10 * 1024 + 1);
         var result = await hub.SubmitCode(oversizedCode);
@@ -65,23 +66,104 @@ public sealed class GameHubCooldownTests
         Assert.Equal("CodeTooLarge", result.Status);
     }
 
-    private static GameHub CreateHub(IRoomManager roomManager, ISandboxExecutor sandboxExecutor)
+    [Theory]
+    [InlineData(GameMode.Race, 1800)]
+    [InlineData(GameMode.Sprint, 900)]
+    [InlineData(GameMode.Blitz, 180)]
+    public async Task CreateRoomWithSettings_AppliesModeAndDefaultDuration(GameMode mode, int expectedDurationSec)
     {
+        var roomManager = new RoomManager();
+        var (hub, timerService) = CreateHub(roomManager, new FakeSandboxExecutor());
+
+        var response = await hub.CreateRoomWithSettings("Alice", new RoomSettingsDto(Mode: mode, DurationSec: 0));
+
+        Assert.True(response.Success);
+        Assert.NotNull(response.RoomState);
+
+        var room = roomManager.GetRoom(response.RoomState!.RoomId);
+        var state = timerService.GetOrCreateState(response.RoomState.RoomId);
+
+        Assert.NotNull(room);
+        Assert.Equal(mode, room!.Settings.Mode);
+        Assert.Equal(expectedDurationSec, room.DurationSec);
+        Assert.Equal(expectedDurationSec, state.DurationSec);
+    }
+
+    [Fact]
+    public async Task SubmitCode_WhenTimerExpired_ReturnsTimeExpired()
+    {
+        var roomManager = new RoomManager();
+        var room = roomManager.CreateRoom();
+        roomManager.JoinRoom(room.RoomId, "conn-1", "Alice");
+
+        var sandbox = new FakeSandboxExecutor();
+        var (hub, timerService) = CreateHub(roomManager, sandbox);
+
+        await hub.StartMatch(room.RoomId);
+        var state = timerService.GetOrCreateState(room.RoomId);
+        state.EndsAtUtc = DateTimeOffset.UtcNow.AddSeconds(-1);
+
+        var result = await hub.SubmitCode("public class Solution { public int Solve(int a, int b) => a + b; }");
+
+        Assert.False(sandbox.Called);
+        Assert.False(result.Success);
+        Assert.Equal("TimeExpired", result.Status);
+    }
+
+    [Fact]
+    public async Task SubmitCode_WrongAnswer_AddsPenaltyAndWrongAttempt()
+    {
+        var roomManager = new RoomManager();
+        var room = roomManager.CreateRoom();
+        var (_, _, _, player) = roomManager.JoinRoom(room.RoomId, "conn-1", "Alice");
+
+        var sandbox = new FakeSandboxExecutor(succeed: false, status: "WrongAnswer");
+        var (hub, _) = CreateHub(roomManager, sandbox);
+
+        var result = await hub.SubmitCode("public class Solution { public int Solve(int a, int b) => a - b; }");
+
+        Assert.True(sandbox.Called);
+        Assert.False(result.Success);
+        Assert.Equal(1, player!.Attempts);
+        Assert.Equal(1, player.WrongAttempts);
+        Assert.Equal(30, player.PenaltySeconds);
+    }
+
+    private static (GameHub Hub, MatchTimerService TimerService) CreateHub(
+        IRoomManager roomManager,
+        ISandboxExecutor sandboxExecutor)
+    {
+        var clients = new FakeHubCallerClients();
+        var groups = new FakeGroupManager();
+        var timerService = new MatchTimerService(
+            roomManager,
+            new FakeHubContext(clients, groups),
+            NullLogger<MatchTimerService>.Instance);
+
         var hub = new GameHub(
             roomManager,
             sandboxExecutor,
             new FakeLevelLoader(),
+            timerService,
             NullLogger<GameHub>.Instance)
         {
             Context = new FakeHubCallerContext("conn-1"),
-            Clients = new FakeHubCallerClients(),
-            Groups = new FakeGroupManager()
+            Clients = clients,
+            Groups = groups
         };
 
-        return hub;
+        return (hub, timerService);
     }
 
-    private sealed class FakeSandboxExecutor : ISandboxExecutor
+    private sealed class FakeHubContext(
+        IHubClients<IGameHubClient> clients,
+        IGroupManager groups) : IHubContext<GameHub, IGameHubClient>
+    {
+        public IHubClients<IGameHubClient> Clients => clients;
+        public IGroupManager Groups => groups;
+    }
+
+    private sealed class FakeSandboxExecutor(bool succeed = true, string status = "Accepted") : ISandboxExecutor
     {
         public bool Called { get; private set; }
 
@@ -89,10 +171,10 @@ public sealed class GameHubCooldownTests
         {
             Called = true;
             return Task.FromResult(new SandboxExecutionResult(
-                Success: true,
-                Status: "Accepted",
-                Message: "Все тесты пройдены.",
-                Outcomes: [new TestOutcomeDto(0, true, false, "[1,2]", "3", "3")]));
+                Success: succeed,
+                Status: status,
+                Message: succeed ? "Все тесты пройдены." : "Неверный ответ.",
+                Outcomes: [new TestOutcomeDto(0, succeed, false, "[1,2]", succeed ? "3" : "-1", "3")]));
         }
     }
 
