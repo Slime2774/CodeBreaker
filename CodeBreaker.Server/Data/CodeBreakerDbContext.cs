@@ -37,6 +37,7 @@ public sealed class CodeBreakerDbContext(DbContextOptions<CodeBreakerDbContext> 
         {
             e.HasKey(s => s.Id);
             e.HasOne(s => s.Player).WithMany(p => p.Submissions).HasForeignKey(s => s.PlayerId);
+            e.HasOne(s => s.Match).WithMany(m => m.Submissions).HasForeignKey(s => s.MatchId);
         });
 
         modelBuilder.Entity<PlayerStatsEntity>(e =>

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using CodeBreaker.Server.Data;
 using CodeBreaker.Server.Models;
 using CodeBreaker.Server.Services;
@@ -101,6 +102,26 @@ public sealed class GameHub(
         room.IsMatchRunning = true;
         room.IsBoardFrozen = false;
         room.FreezeUntilUtc = null;
+
+        // Создаём запись матча в SQLite при старте
+        if (room.CurrentMatchId is null)
+        {
+            try
+            {
+                var match = await matchHistory.StartMatchAsync(
+                    room.RoomId,
+                    room.Settings.Mode.ToString(),
+                    room.Settings.Difficulty,
+                    JsonSerializer.Serialize(room.Settings),
+                    DateTime.UtcNow,
+                    CancellationToken.None);
+                room.CurrentMatchId = match.Id;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Не удалось создать запись матча в SQLite для комнаты {RoomId}.", room.RoomId);
+            }
+        }
 
         await Clients.Group(room.RoomId).TimerTick(state.ToTimerDto(DateTimeOffset.UtcNow));
         await BroadcastRoomState(room);
@@ -269,7 +290,6 @@ public sealed class GameHub(
                 $"Размер кода превышает лимит {MaxCodeSizeBytes / 1024} КБ ({codeSizeBytes} байт).");
         }
 
-        // 4. Защита от гонок и двойного клика
         if (!player.SubmitLock.Wait(0))
         {
             return Reject("SubmissionInProgress", "Предыдущая отправка ещё проверяется. Дождитесь результата.");
@@ -277,14 +297,12 @@ public sealed class GameHub(
 
         try
         {
-            // 5. Повторно проверяем, что игрок не успел выйти
             if (!room.Players.ContainsKey(connectionId))
                 return Reject("NotInRoom", "Вы не находитесь в комнате.");
 
             if (IsTimeExpired())
                 return Reject("TimeExpired", "Время матча вышло.");
 
-            // 6. Если игрок уже завершил все уровни
             if (player.IsFinished)
                 return Reject("AlreadyFinished", "Вы уже прошли все уровни.");
 
@@ -359,7 +377,7 @@ public sealed class GameHub(
                     player.Name, room.RoomId, player.CurrentLevel, executionResult.Status, executionResult.Success, codeSizeBytes, stopwatch.ElapsedMilliseconds);
             }
 
-            // --- СОХРАНЕНИЕ ОТПРАВКИ В SQLITE ---
+            // --- СОХРАНЕНИЕ ОТПРАВКИ В SQLITE (с привязкой к matchId) ---
             try
             {
                 var playerId = await matchHistory.GetOrCreatePlayerAsync(player.Name, CancellationToken.None);
@@ -370,13 +388,14 @@ public sealed class GameHub(
                     code,
                     executionResult.Status,
                     stopwatch.ElapsedMilliseconds,
+                    room.CurrentMatchId,
                     CancellationToken.None);
             }
             catch (Exception ex)
             {
                 logger.LogWarning(ex, "Не удалось сохранить отправку в SQLite.");
             }
-            // -------------------------------------
+            // ------------------------------------------------------
 
             if (executionResult.Success && executionResult.Outcomes.Count == 0)
             {
@@ -387,7 +406,6 @@ public sealed class GameHub(
                     Outcomes: []);
             }
 
-            // 10. Сбои инфраструктуры песочницы не списывают попытку
             var isInfrastructureError = executionResult.Status is
                 "WorkerNotFound" or "WorkerCrash" or "ProtocolError" or "WorkerError";
             var isLevelNotConfigured = executionResult.Status == "LevelNotConfigured";
@@ -411,33 +429,53 @@ public sealed class GameHub(
                         // --- СОХРАНЕНИЕ МАТЧА В SQLITE ПРИ ЗАВЕРШЕНИИ ---
                         try
                         {
-                            var match = await matchHistory.StartMatchAsync(
-                                room.RoomId,
-                                room.Settings.Mode.ToString(),
-                                room.Settings.Difficulty,
-                                "{}",
-                                CancellationToken.None);
+                            int matchId;
+                            if (room.CurrentMatchId is int existingId)
+                            {
+                                matchId = existingId;
+                            }
+                            else
+                            {
+                                var match = await matchHistory.StartMatchAsync(
+                                    room.RoomId,
+                                    room.Settings.Mode.ToString(),
+                                    room.Settings.Difficulty,
+                                    JsonSerializer.Serialize(room.Settings),
+                                    DateTime.UtcNow,
+                                    CancellationToken.None);
+                                matchId = match.Id;
+                                room.CurrentMatchId = matchId;
+                            }
+
+                            var orderedPlayers = room.Players.Values
+                                .OrderByDescending(p => p.IsFinished)
+                                .ThenByDescending(p => p.CurrentLevel)
+                                .ThenBy(p => p.Attempts)
+                                .ToList();
+
                             var participants = new List<MatchParticipantEntity>();
-                            foreach (var p in room.Players.Values)
+                            var place = 1;
+                            foreach (var p in orderedPlayers)
                             {
                                 var pId = await matchHistory.GetOrCreatePlayerAsync(p.Name, CancellationToken.None);
                                 participants.Add(new MatchParticipantEntity
                                 {
                                     PlayerId = pId,
-                                    Place = 0,
+                                    Place = place++,
                                     Score = p.Score,
                                     PenaltySeconds = p.PenaltySeconds,
                                     Attempts = p.Attempts,
-                                    SolvedLevels = p.IsFinished ? totalLevels : p.CurrentLevel - 1
+                                    SolvedLevels = p.IsFinished ? totalLevels : Math.Max(0, p.CurrentLevel - 1)
                                 });
                             }
-                            await matchHistory.FinishMatchAsync(match.Id, participants, CancellationToken.None);
+
+                            await matchHistory.FinishMatchAsync(matchId, participants, CancellationToken.None);
                         }
                         catch (Exception ex)
                         {
                             logger.LogWarning(ex, "Не удалось сохранить матч в SQLite.");
                         }
-                        // ------------------------------------------------
+                        // --------------------------------------------------
 
                         logger.LogInformation(
                             "Игрок прошёл все уровни: {PlayerName}, комната {RoomId}, попыток={Attempts}.",
@@ -552,7 +590,6 @@ public sealed class GameHub(
         });
     }
 
-    // Маскирует вход, фактический вывод и ожидание для закрытых тестов (IsHidden == true)
     private static IReadOnlyList<TestOutcomeDto> SanitizeOutcomes(IReadOnlyList<TestOutcomeDto> outcomes)
     {
         if (outcomes.Count == 0)
