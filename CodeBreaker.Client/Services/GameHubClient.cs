@@ -1,14 +1,13 @@
-﻿using CodeBreaker.Client.Lobby;
+﻿using System.Reflection;
+using System.Windows;
+using CodeBreaker.Client.Lobby;
 using CodeBreaker.Shared.Contracts;
 using CodeBreaker.Shared.Models;
 using Microsoft.AspNetCore.SignalR.Client;
-using System.Net.Http.Json;
-using System.Reflection;
-using System.Windows;
 
 namespace CodeBreaker.Client.Services;
 
-public sealed class GameHubClient : IAsyncDisposable
+public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
 {
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly Lock _connectionLock = new();
@@ -19,21 +18,10 @@ public sealed class GameHubClient : IAsyncDisposable
     public HubConnectionState State => _connection.State;
     public bool IsConnected => _connection.State == HubConnectionState.Connected;
     public RoomStateDto? LastRoomState { get; private set; }
-
     public event Action<RoomStateDto>? RoomStateUpdated;
     public event Action<string, int>? PlayerSolvedLevel;
     public event Action<string>? ConnectionStatusChanged;
-    public void RememberRoomState(JoinRoomResponse response)
-    {
-        if (response is null)
-            return;
 
-        var state = ReadObjectProperty(
-            response.GetType(), response, "RoomState", "State", "Room") as RoomStateDto;
-
-        if (state is not null)
-            LastRoomState = state;
-    }
 
     public GameHubClient()
         : this("http://localhost:5000/gamehub")
@@ -86,36 +74,8 @@ public sealed class GameHubClient : IAsyncDisposable
             await oldConnection.DisposeAsync();
     }
 
-    public async Task<IReadOnlyList<OpenRoomItem>> GetOpenRoomsAsync(CancellationToken ct = default)
-    {
-        try
-        {
-            if (_connection.State == HubConnectionState.Connected)
-            {
-                var hubRooms = await _connection.InvokeAsync<List<OpenRoomItem>>("GetOpenRooms", ct);
-                if (hubRooms is not null)
-                    return hubRooms;
-            }
-        }
-        catch
-        {
-            // Если на сервере нет Hub-метода GetOpenRooms, пробуем REST ниже
-        }
-
-        try
-        {
-            var baseUri = new Uri(_hubUri.GetLeftPart(UriPartial.Authority));
-            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(4) };
-            var rooms = await http.GetFromJsonAsync<List<OpenRoomItem>>(
-                new Uri(baseUri, "/api/rooms"), ct);
-
-            return rooms ?? [];
-        }
-        catch
-        {
-            return [];
-        }
-    }
+    public Task<IReadOnlyList<OpenRoomItem>> GetOpenRoomsAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<OpenRoomItem>>([]);
 
     public async Task<(bool Ok, string? RoomId, string? Error)> CreateRoomWithSettingsAsync(
         string playerName,
@@ -129,14 +89,7 @@ public sealed class GameHubClient : IAsyncDisposable
         try
         {
             var response = await CreateRoomAsync(playerName);
-            var roomId = ExtractRoomId(response);
-
-            var roomState = ReadObjectProperty(
-                response.GetType(), response, "RoomState", "State", "Room") as RoomStateDto;
-            if (roomState is not null)
-                LastRoomState = roomState;
-
-            return (true, roomId, null);
+            return (true, ExtractRoomId(response), null);
         }
         catch (Exception ex)
         {
@@ -144,41 +97,25 @@ public sealed class GameHubClient : IAsyncDisposable
         }
     }
 
-    // Метод, который ожидает NavigationService (CS1501):
-    public async Task<(bool Ok, string? RoomId, string? Error)> CreateRoomAsync(
-        LobbyCreateRoomForm form,
-        string playerName)
+    async Task<string?> IGameHubLobbyClient.JoinRoomAsync(
+    string roomId,
+    string playerName,
+    CancellationToken ct)
     {
-        return await CreateRoomWithSettingsAsync(playerName, form);
+        var normalizedRoomId = LobbyCreateRoomForm.NormalizeRoomId(roomId) ?? roomId.Trim().ToUpperInvariant();
+        var response = await JoinRoomAsync(normalizedRoomId, playerName);
+
+        var roomState = ReadObjectProperty(response.GetType(), response, "RoomState", "State", "Room") as RoomStateDto;
+        if (roomState is not null)
+            LastRoomState = roomState;
+
+        var joinedRoomId = ExtractRoomId(response);
+        return string.IsNullOrWhiteSpace(joinedRoomId)
+            ? "Сервер не вернул идентификатор комнаты."
+            : null;
     }
 
-    // Метод, который ожидает NavigationService: возвращает string? (ошибку), а не JoinRoomResponse.
-    public async Task<string?> JoinRoomAsync(string roomId, string playerName, CancellationToken ct = default)
-    {
-        try
-        {
-            var normalizedRoomId = LobbyCreateRoomForm.NormalizeRoomId(roomId)
-                                   ?? roomId.Trim().ToUpperInvariant();
-
-            var response = await JoinRoomAsync(normalizedRoomId, playerName);
-
-            var roomState = ReadObjectProperty(
-                response.GetType(), response, "RoomState", "State", "Room") as RoomStateDto;
-            if (roomState is not null)
-                LastRoomState = roomState;
-
-            var joinedRoomId = ExtractRoomId(response);
-            return string.IsNullOrWhiteSpace(joinedRoomId)
-                ? "Сервер не вернул идентификатор комнаты."
-                : null;
-        }
-        catch (Exception ex)
-        {
-            return ex.Message;
-        }
-    }
-
-    public static string? ExtractRoomId(JoinRoomResponse? response)
+    private static string? ExtractRoomId(JoinRoomResponse? response)
     {
         if (response is null)
             return null;
@@ -191,8 +128,7 @@ public sealed class GameHubClient : IAsyncDisposable
         var nested = ReadObjectProperty(type, response, "RoomState", "State", "Room");
         if (nested is not null)
         {
-            var nestedId = ReadStringProperty(
-                nested.GetType(), nested, "RoomId", "RoomCode", "Code", "Id");
+            var nestedId = ReadStringProperty(nested.GetType(), nested, "RoomId", "RoomCode", "Code", "Id");
             if (!string.IsNullOrWhiteSpace(nestedId))
                 return nestedId;
         }
@@ -204,8 +140,7 @@ public sealed class GameHubClient : IAsyncDisposable
     {
         foreach (var name in names)
         {
-            var prop = type.GetProperty(
-                name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.IgnoreCase);
+            var prop = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.IgnoreCase);
             if (prop is not null)
                 return prop.GetValue(instance);
         }
@@ -246,9 +181,7 @@ public sealed class GameHubClient : IAsyncDisposable
 
         connection.Closed += error =>
         {
-            var message = error is null
-                ? "Отключено от сервера."
-                : $"Соединение закрыто: {error.Message}";
+            var message = error is null ? "Отключено от сервера." : $"Соединение закрыто: {error.Message}";
             RunOnUiThread(() => ConnectionStatusChanged?.Invoke(message));
             return Task.CompletedTask;
         };
