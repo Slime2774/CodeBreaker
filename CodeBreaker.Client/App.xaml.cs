@@ -5,26 +5,34 @@ namespace CodeBreaker.Client;
 
 public partial class App : Application
 {
-    public GameHubClient HubClient { get; private set; } = null!;
-    public INavigationService Navigation { get; private set; } = null!;
+    public GameHubClient? HubClient { get; private set; }
+    public NavigationService? Navigation { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        ShutdownMode = ShutdownMode.OnMainWindowClose;
+        var hubClient = new GameHubClient();
+        var healthChecker = new ServerHealthChecker();
+        var navigation = new NavigationService(hubClient, healthChecker);
 
-        HubClient = new GameHubClient("http://localhost:5000/gamehub");
-        Navigation = new NavigationService(HubClient);
+        HubClient = hubClient;
+        Navigation = navigation;
 
-        var savedNickname = PlayerProfileStore.LoadNickname("Player");
-        MainWindow = Navigation.ShowLobbyWindow(playerName: savedNickname);
+        // Вход через LoginWindow удалён: запуск идёт в LobbyWindow через NavigationService,
+        // а RoomEntered внутри ShowLobbyWindow открывает RoomWindow и закрывает лобби.
+        MainWindow = navigation.ShowLobbyWindow(playerName: "Player");
     }
 
     protected override async void OnExit(ExitEventArgs e)
     {
-        if (HubClient is not null)
-            await HubClient.DisposeAsync();
+        if (HubClient is object client)
+        {
+            if (client is IAsyncDisposable asyncDisposable)
+                await asyncDisposable.DisposeAsync();
+            else if (client is IDisposable disposable)
+                disposable.Dispose();
+        }
 
         base.OnExit(e);
     }
