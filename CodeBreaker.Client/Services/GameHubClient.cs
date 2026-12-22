@@ -98,13 +98,21 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
     }
 
     async Task<string?> IGameHubLobbyClient.JoinRoomAsync(
-        string roomId,
-        string playerName,
-        CancellationToken ct)
+    string roomId,
+    string playerName,
+    CancellationToken ct)
     {
         var normalizedRoomId = LobbyCreateRoomForm.NormalizeRoomId(roomId) ?? roomId.Trim().ToUpperInvariant();
         var response = await JoinRoomAsync(normalizedRoomId, playerName);
-        return ExtractRoomId(response);
+
+        var roomState = ReadObjectProperty(response.GetType(), response, "RoomState", "State", "Room") as RoomStateDto;
+        if (roomState is not null)
+            LastRoomState = roomState;
+
+        var joinedRoomId = ExtractRoomId(response);
+        return string.IsNullOrWhiteSpace(joinedRoomId)
+            ? "Сервер не вернул идентификатор комнаты."
+            : null;
     }
 
     private static string? ExtractRoomId(JoinRoomResponse? response)

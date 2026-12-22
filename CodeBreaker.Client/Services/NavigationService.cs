@@ -48,31 +48,6 @@ public sealed class NavigationService : INavigationService
         return (true, endpoint.HubUri, string.Empty);
     }
 
-    public void ShowLoginWindow()
-    {
-        if (_hubClient is not GameHubClient concreteClient)
-            throw new InvalidOperationException("Для LoginWindow требуется экземпляр GameHubClient.");
-
-        var login = new LoginWindow(concreteClient, this)
-        {
-            WindowStartupLocation = WindowStartupLocation.CenterScreen
-        };
-
-        Application.Current.MainWindow = login;
-        login.Show();
-    }
-
-    public void ShowRoomWindow(RoomStateDto initialRoomState, LevelDto? initialLevel = null)
-    {
-        if (_hubClient is not GameHubClient concreteClient)
-            throw new InvalidOperationException("Для RoomWindow требуется экземпляр GameHubClient.");
-
-        // Если у RoomWindow другой конструктор — поправь аргументы в этой строке
-        var room = new RoomWindow(concreteClient, this, initialRoomState, initialLevel);
-        Application.Current.MainWindow = room;
-        room.Show();
-    }
-
     public LobbyWindow ShowLobbyWindow(string playerName, Window? owner = null)
     {
         var lobby = new LobbyWindow(playerName)
@@ -86,12 +61,57 @@ public sealed class NavigationService : INavigationService
         lobby.CreateRoomRequested += form =>
             _hubClient.CreateRoomWithSettingsAsync(lobby.PlayerName, form);
 
-        var enteredRoom = lobby.ShowDialog() == true;
-        if (enteredRoom && _hubClient is GameHubClient concrete && concrete.LastRoomState is not null)
+        lobby.RoomEntered += args =>
         {
-            ShowRoomWindow(concrete.LastRoomState);
+            var state = (_hubClient as GameHubClient)?.LastRoomState;
+            ShowRoomWindow(state, args.RoomId, args.CreatedRoomForm);
+            lobby.Close();
+        };
+
+        if (Application.Current is not null)
+            Application.Current.MainWindow = lobby;
+
+        lobby.Show();
+        return lobby;
+    }
+
+    public void ShowRoomWindow(
+        RoomStateDto? initialRoomState,
+        string? roomId = null,
+        LobbyCreateRoomForm? createdRoomForm = null,
+        LevelDto? initialLevel = null)
+    {
+        if (_hubClient is not GameHubClient hubClient)
+            throw new InvalidOperationException("GameHubClient не инициализирован для открытия RoomWindow.");
+
+        var effectiveRoomId = !string.IsNullOrWhiteSpace(roomId)
+            ? roomId
+            : initialRoomState?.RoomId ?? string.Empty;
+
+        var roomState = initialRoomState ?? new RoomStateDto(
+    effectiveRoomId,
+    createdRoomForm?.LevelCount ?? 1,
+    Array.Empty<PlayerDto>());
+
+        var roomWindow = new RoomWindow(hubClient, this, roomState, initialLevel)
+        {
+            WindowStartupLocation = WindowStartupLocation.CenterScreen
+        };
+
+        if (!string.IsNullOrWhiteSpace(effectiveRoomId))
+            roomWindow.Title = $"CodeBreaker — Комната {effectiveRoomId}";
+
+        if (createdRoomForm is not null)
+        {
+            roomWindow.ApplyModeHeader(
+                gameMode: createdRoomForm.GameMode,
+                badgeText: $"{createdRoomForm.GameMode} · Уровней: {createdRoomForm.LevelCount}",
+                isFrozen: createdRoomForm.EnableFreeze);
         }
 
-        return lobby;
+        if (Application.Current is not null)
+            Application.Current.MainWindow = roomWindow;
+
+        roomWindow.Show();
     }
 }
