@@ -4,6 +4,10 @@ using System.Windows.Controls;
 
 namespace CodeBreaker.Client.Lobby;
 
+public sealed record LobbyRoomEnteredEventArgs(
+    string RoomId,
+    LobbyCreateRoomForm? CreatedRoomForm);
+
 public partial class LobbyWindow : Window
 {
     public ObservableCollection<OpenRoomItem> OpenRooms { get; } = [];
@@ -15,6 +19,7 @@ public partial class LobbyWindow : Window
     public event Func<string, Task<string?>>? JoinRoomRequested;
     public event Func<LobbyCreateRoomForm, Task<(bool Ok, string? RoomId, string? Error)>>? CreateRoomRequested;
     public event Action? OpenLeaderboardRequested;
+    public event Action<LobbyRoomEnteredEventArgs>? RoomEntered;
 
     public LobbyWindow(string playerName)
     {
@@ -132,8 +137,7 @@ public partial class LobbyWindow : Window
             }
 
             SelectedRoomId = roomId;
-            DialogResult = true;
-            Close();
+            CompleteAndClose(roomId, createdRoomForm: null);
         }
         catch (Exception ex)
         {
@@ -182,21 +186,23 @@ public partial class LobbyWindow : Window
         SetBusy(true);
         try
         {
+            string? roomId = SelectedRoomId;
+
             if (CreateRoomRequested is not null)
             {
-                var (ok, roomId, error) = await CreateRoomRequested(form);
-                if (!ok || string.IsNullOrWhiteSpace(roomId))
+                var (ok, createdRoomId, error) = await CreateRoomRequested(form);
+                if (!ok || string.IsNullOrWhiteSpace(createdRoomId))
                 {
                     StatusText.Text = error ?? "Не удалось создать комнату.";
                     return;
                 }
 
-                SelectedRoomId = roomId;
+                roomId = createdRoomId;
+                SelectedRoomId = createdRoomId;
             }
 
             CreatedRoomForm = form;
-            DialogResult = true;
-            Close();
+            CompleteAndClose(roomId ?? string.Empty, form);
         }
         catch (Exception ex)
         {
@@ -206,6 +212,14 @@ public partial class LobbyWindow : Window
         {
             SetBusy(false);
         }
+    }
+
+    private void CompleteAndClose(string roomId, LobbyCreateRoomForm? createdRoomForm)
+    {
+        RoomEntered?.Invoke(new LobbyRoomEnteredEventArgs(roomId, createdRoomForm));
+
+        if (System.Windows.Interop.ComponentDispatcher.IsThreadModal)
+            DialogResult = true;
     }
 
     private void LeaderboardButton_Click(object sender, RoutedEventArgs e) =>

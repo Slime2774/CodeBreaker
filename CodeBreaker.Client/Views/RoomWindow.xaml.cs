@@ -483,8 +483,9 @@ namespace CodeBreaker.Client.Views
                 LogEvent("Error", $"Ошибка при выходе: {ex.Message}");
             }
 
-            _navigationService.ShowLoginWindow();
-            this.Close();
+            var navigation = (Application.Current as App)?.Navigation;
+            navigation?.ShowLobbyWindow("Player");
+            Close();
         }
 
         protected override void OnClosed(EventArgs e)
