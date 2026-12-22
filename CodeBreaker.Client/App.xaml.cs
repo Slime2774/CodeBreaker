@@ -10,12 +10,15 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
-        // Ожидается, что GameHubClient реализует IGameHubLobbyClient и создаётся без зашитого URL
-        IGameHubLobbyClient hubClient = CreateHubClient();
+        var hubClient = new GameHubClient();
         Navigation = new NavigationService(hubClient, new ServerHealthChecker());
-    }
+        Navigation.ShowLobbyWindow("Player");
 
-    private static IGameHubLobbyClient CreateHubClient() =>
-        throw new NotImplementedException("Подключите ваш экземпляр GameHubClient из DI/контекста клиента.");
+        if (MainWindow is not null)
+            ShutdownMode = ShutdownMode.OnMainWindowClose;
+        else
+            Shutdown();
+    }
 }
