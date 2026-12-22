@@ -1,70 +1,52 @@
-﻿using System.Windows;
-using CodeBreaker.Client.Lobby;
+﻿using CodeBreaker.Client.Lobby;
+using CodeBreaker.Client.Room;
 using CodeBreaker.Client.Views;
 using CodeBreaker.Shared.Models;
+using System.Windows;
 
 namespace CodeBreaker.Client.Services;
 
-public interface IGameHubLobbyClient
-{
-    Task ConfigureEndpointAsync(Uri hubUri, CancellationToken ct = default);
-    Task<IReadOnlyList<OpenRoomItem>> GetOpenRoomsAsync(CancellationToken ct = default);
-    Task<(bool Ok, string? RoomId, string? Error)> CreateRoomWithSettingsAsync(
-        string playerName,
-        LobbyCreateRoomForm settings,
-        CancellationToken ct = default);
-    Task<string?> JoinRoomAsync(string roomId, string playerName, CancellationToken ct = default);
-}
-
 public sealed class NavigationService : INavigationService
 {
-    private readonly IGameHubLobbyClient _hubClient;
-    private readonly ServerHealthChecker _healthChecker;
+    private readonly GameHubClient _hubClient;
 
-    public NavigationService(IGameHubLobbyClient hubClient, ServerHealthChecker? healthChecker = null)
+    public NavigationService(GameHubClient hubClient)
     {
-        _hubClient = hubClient;
-        _healthChecker = healthChecker ?? new ServerHealthChecker();
-    }
-
-    public async Task<(bool Ok, Uri? HubUri, string Error)> ValidateAndConnectAsync(
-        string rawServerAddress,
-        string nickname,
-        CancellationToken ct = default)
-    {
-        var nickError = ServerEndpointValidator.ValidateNickname(nickname);
-        if (!string.IsNullOrEmpty(nickError))
-            return (false, null, nickError);
-
-        var endpoint = ServerEndpointValidator.ValidateAndNormalize(rawServerAddress);
-        if (!endpoint.IsValid || endpoint.HubUri is null || endpoint.HealthUri is null)
-            return (false, null, endpoint.ErrorMessage ?? "Некорректный адрес сервера.");
-
-        var reachability = await _healthChecker.CheckAsync(endpoint.HubUri, endpoint.HealthUri, ct);
-        if (!reachability.IsReachable)
-            return (false, null, reachability.UserMessage);
-
-        await _hubClient.ConfigureEndpointAsync(endpoint.HubUri, ct);
-        return (true, endpoint.HubUri, string.Empty);
+        _hubClient = hubClient ?? throw new ArgumentNullException(nameof(hubClient));
     }
 
     public LobbyWindow ShowLobbyWindow(string playerName, Window? owner = null)
     {
-        var lobby = new LobbyWindow(playerName)
+        var effectiveName = PlayerProfileStore.Normalize(playerName);
+        var lobby = new LobbyWindow(effectiveName)
         {
-            Owner = owner,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen
+            WindowStartupLocation = owner is null
+                ? WindowStartupLocation.CenterScreen
+                : WindowStartupLocation.CenterOwner,
+            Owner = owner
         };
 
+        lobby.NicknameChanged += nick => PlayerProfileStore.SaveNickname(nick);
         lobby.RefreshRoomsRequested += () => _hubClient.GetOpenRoomsAsync();
-        lobby.JoinRoomRequested += roomId => _hubClient.JoinRoomAsync(roomId, lobby.PlayerName);
-        lobby.CreateRoomRequested += form =>
-            _hubClient.CreateRoomWithSettingsAsync(lobby.PlayerName, form);
+        lobby.JoinRoomRequested += async roomId =>
+        {
+            var response = await _hubClient.JoinRoomAsync(roomId, lobby.PlayerName);
+            _hubClient.RememberRoomState(response);
+            var extractedRoomId = GameHubClient.ExtractRoomId(response);
+            return string.IsNullOrWhiteSpace(extractedRoomId)
+                ? "Сервер не вернул идентификатор комнаты."
+                : null;
+        };
+        lobby.CreateRoomRequested += form => _hubClient.CreateRoomAsync(form, lobby.PlayerName);
 
         lobby.RoomEntered += args =>
         {
-            var state = (_hubClient as GameHubClient)?.LastRoomState;
-            ShowRoomWindow(state, args.RoomId, args.CreatedRoomForm);
+            ShowRoomWindow(
+                initialRoomState: _hubClient.LastRoomState,
+                roomId: args.RoomId,
+                createdRoomForm: args.CreatedRoomForm,
+                initialLevel: null);
+
             lobby.Close();
         };
 
@@ -81,19 +63,16 @@ public sealed class NavigationService : INavigationService
         LobbyCreateRoomForm? createdRoomForm = null,
         LevelDto? initialLevel = null)
     {
-        if (_hubClient is not GameHubClient hubClient)
-            throw new InvalidOperationException("GameHubClient не инициализирован для открытия RoomWindow.");
-
         var effectiveRoomId = !string.IsNullOrWhiteSpace(roomId)
             ? roomId
             : initialRoomState?.RoomId ?? string.Empty;
 
         var roomState = initialRoomState ?? new RoomStateDto(
-    effectiveRoomId,
-    createdRoomForm?.LevelCount ?? 1,
-    Array.Empty<PlayerDto>());
+            effectiveRoomId,
+            createdRoomForm?.LevelCount ?? 1,
+            Array.Empty<PlayerDto>());
 
-        var roomWindow = new RoomWindow(hubClient, this, roomState, initialLevel)
+        var roomWindow = new RoomWindow(_hubClient, this, roomState, initialLevel)
         {
             WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
