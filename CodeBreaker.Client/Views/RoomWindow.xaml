@@ -42,11 +42,20 @@
                 <TextBlock x:Name="ConnectionStatusTextBlock" Grid.Column="1" Text="Статус: Подключение..." 
                            Foreground="Yellow" HorizontalAlignment="Center" VerticalAlignment="Center"/>
 
-                <!-- Кнопка выхода -->
-                <Button Grid.Column="2" Content="Выйти в лобби" 
-                        Click="LeaveRoomButton_Click" 
-                        Background="#D32F2F" Foreground="White" 
+                <!-- Кнопки управления матчем -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="StartMatchButton"
+                        Content="Начать матч"
+                        Click="StartMatchButton_Click"
+                        Background="#2EA043" Foreground="White"
+                        Padding="15,5" Margin="0,0,8,0"
+                        FontWeight="Bold" Cursor="Hand"/>
+
+                    <Button Content="Выйти в лобби"
+                        Click="LeaveRoomButton_Click"
+                        Background="#D32F2F" Foreground="White"
                         Padding="15,5" FontWeight="Bold"/>
+                </StackPanel>
             </Grid>
         </Border>
 

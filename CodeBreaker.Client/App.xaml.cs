@@ -19,19 +19,21 @@ public partial class App : Application
         HubClient = hubClient;
         Navigation = navigation;
 
-        // Вход через LoginWindow удалён: запуск идёт в LobbyWindow через NavigationService,
-        // а RoomEntered внутри ShowLobbyWindow открывает RoomWindow и закрывает лобби.
         MainWindow = navigation.ShowLobbyWindow(playerName: "Player");
     }
 
     protected override async void OnExit(ExitEventArgs e)
     {
-        if (HubClient is object client)
+        if (HubClient is not null)
         {
-            if (client is IAsyncDisposable asyncDisposable)
-                await asyncDisposable.DisposeAsync();
-            else if (client is IDisposable disposable)
-                disposable.Dispose();
+            try
+            {
+                await HubClient.DisposeAsync();
+            }
+            catch
+            {
+                // Не роняем процесс при штатном завершении
+            }
         }
 
         base.OnExit(e);

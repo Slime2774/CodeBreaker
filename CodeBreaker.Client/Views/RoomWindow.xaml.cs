@@ -17,6 +17,9 @@ namespace CodeBreaker.Client.Views
         private IReadOnlyList<PlayerDto> _currentPlayers = new List<PlayerDto>();
         private LevelDto? _currentLevel;
         private bool _isSubmitting;
+        private string _roomId = string.Empty;
+        private bool _isMatchRunning;
+        private bool _gameCompleted;
         private bool _resultsShown;
 
         private string _currentCode = """
@@ -42,6 +45,11 @@ namespace CodeBreaker.Client.Views
             _navigationService = navigationService;
 
             _hubClient.RoomStateUpdated += OnRoomStateUpdated;
+            _hubClient.RoomStateUpdated += OnRoomStateUpdated;
+            _hubClient.RoomStateV4Updated += OnRoomStateV4Updated;
+            _hubClient.TimerTick += OnTimerTick;
+            _hubClient.PlayerSolvedLevel += OnPlayerSolvedLevel;
+            _hubClient.ConnectionStatusChanged += OnConnectionStatusChanged;
             _hubClient.PlayerSolvedLevel += OnPlayerSolvedLevel;
             _hubClient.ConnectionStatusChanged += OnConnectionStatusChanged;
 
@@ -54,6 +62,13 @@ namespace CodeBreaker.Client.Views
             LogEvent("System", "Окно комнаты инициализировано.");
 
             ApplyRoomState(initialState);
+
+            var initialIsRunning =
+                _hubClient.LastRoomStateV4 is { } stateV4 &&
+                string.Equals(stateV4.RoomId, _roomId, StringComparison.OrdinalIgnoreCase) &&
+                stateV4.Timer.IsRunning;
+
+            SetMatchRunning(initialIsRunning, logEvent: false);
 
             if (initialLevel is not null)
             {
@@ -86,6 +101,62 @@ namespace CodeBreaker.Client.Views
         {
             Dispatcher.Invoke(() => ApplyRoomState(state));
         }
+
+        private void OnRoomStateV4Updated(RoomStateV4Dto state)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (!string.Equals(state.RoomId, _roomId, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                if (state.Timer.IsRunning && !_isMatchRunning)
+                    SetMatchRunning(true);
+            });
+        }
+
+        private void OnTimerTick(MatchTimerDto timer)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (timer.IsRunning && !_isMatchRunning)
+                    SetMatchRunning(true);
+            });
+        }
+
+        private async void StartMatchButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isMatchRunning || string.IsNullOrWhiteSpace(_roomId))
+                return;
+
+            StartMatchButton.IsEnabled = false;
+            try
+            {
+                LogEvent("Game", "Запуск матча...");
+                await _hubClient.StartMatchAsync(_roomId);
+            }
+            catch (Exception ex)
+            {
+                if (!_isMatchRunning)
+                    StartMatchButton.IsEnabled = true;
+
+                LogEvent("Error", $"Не удалось начать матч: {ex.Message}");
+            }
+        }
+
+        private void SetMatchRunning(bool isRunning, bool logEvent = true)
+        {
+            var changed = _isMatchRunning != isRunning;
+            _isMatchRunning = isRunning;
+
+            StartMatchButton.Visibility = isRunning ? Visibility.Collapsed : Visibility.Visible;
+            StartMatchButton.IsEnabled = !isRunning;
+
+            UpdateSubmitAvailability();
+
+            if (logEvent && changed && isRunning)
+                LogEvent("Game", "Матч начался! Можно отправлять решения.");
+        }
+
 
         private void OnPlayerSolvedLevel(string playerName, int levelId)
         {
@@ -142,6 +213,9 @@ namespace CodeBreaker.Client.Views
         private void ApplyRoomState(RoomStateDto state)
         {
             if (state == null) return;
+
+            if (!string.IsNullOrWhiteSpace(state.RoomId))
+                _roomId = state.RoomId;
 
             RoomIdTextBlock.Text = state.RoomId;
             LevelsInfoTextBlock.Text = $"Всего уровней: {state.TotalLevels}";
@@ -312,7 +386,13 @@ namespace CodeBreaker.Client.Views
 
         private async Task SubmitCurrentCodeAsync()
         {
-            if (_isSubmitting)
+            if (!_isMatchRunning)
+            {
+                LogEvent("Submit", "⚠️ Матч ещё не начался. Нажмите «Начать матч».");
+                return;
+            }
+
+            if (_isSubmitting || _gameCompleted || _resultsShown)
                 return;
 
             var code = _currentCode;
@@ -344,12 +424,34 @@ namespace CodeBreaker.Client.Views
 
         private void SetSubmittingState(bool isSubmitting)
         {
-            SubmitCodeButton.IsEnabled = !isSubmitting;
+            _isSubmitting = isSubmitting;
             CodeEditor.SetReadOnly(isSubmitting);
-            SubmitStatusTextBlock.Text = isSubmitting
+            UpdateSubmitAvailability();
+        }
+
+        private void UpdateSubmitAvailability()
+        {
+            if (_gameCompleted || _resultsShown)
+            {
+                SubmitCodeButton.IsEnabled = false;
+                SubmitStatusTextBlock.Text = "Матч завершён.";
+                SubmitStatusTextBlock.Foreground = Brushes.LightGreen;
+                return;
+            }
+
+            if (!_isMatchRunning)
+            {
+                SubmitCodeButton.IsEnabled = false;
+                SubmitStatusTextBlock.Text = "Матч ещё не начался — нажмите «Начать матч».";
+                SubmitStatusTextBlock.Foreground = Brushes.Orange;
+                return;
+            }
+
+            SubmitCodeButton.IsEnabled = !_isSubmitting;
+            SubmitStatusTextBlock.Text = _isSubmitting
                 ? "Проверка решения... Пожалуйста, подождите."
                 : "Готов к отправке (Ctrl+Enter)";
-            SubmitStatusTextBlock.Foreground = isSubmitting
+            SubmitStatusTextBlock.Foreground = _isSubmitting
                 ? Brushes.Yellow
                 : Brushes.Gray;
         }
@@ -366,7 +468,8 @@ namespace CodeBreaker.Client.Views
                     LogEvent("Game", "🏆 Вы прошли все уровни!");
                     TaskTitleText.Text = "Все уровни пройдены!";
                     TaskDescriptionText.Text = "Поздравляем! Вы успешно решили все задачи.";
-                    SubmitCodeButton.IsEnabled = false;
+                    _gameCompleted = true;
+                    UpdateSubmitAvailability();
 
                     if (_currentPlayers.Count > 0)
                     {
@@ -484,7 +587,8 @@ namespace CodeBreaker.Client.Views
             }
 
             var navigation = (Application.Current as App)?.Navigation;
-            navigation?.ShowLobbyWindow("Player");
+            if (navigation is not null)
+                navigation.ShowLobbyWindow(navigation.CurrentPlayerName);
             Close();
         }
 
@@ -496,6 +600,11 @@ namespace CodeBreaker.Client.Views
             CodeEditor.CodeChanged -= OnCodeChanged;
             CodeEditor.SecurityOrBridgeError -= OnEditorError;
             CodeEditor.SubmitRequested -= OnEditorSubmitRequested;
+            _hubClient.RoomStateUpdated -= OnRoomStateUpdated;
+            _hubClient.RoomStateV4Updated -= OnRoomStateV4Updated;
+            _hubClient.TimerTick -= OnTimerTick;
+            _hubClient.PlayerSolvedLevel -= OnPlayerSolvedLevel;
+            _hubClient.ConnectionStatusChanged -= OnConnectionStatusChanged;
             CodeEditor.Dispose();
 
             base.OnClosed(e);
