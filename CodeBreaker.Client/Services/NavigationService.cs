@@ -1,5 +1,7 @@
 ﻿using System.Windows;
 using CodeBreaker.Client.Lobby;
+using CodeBreaker.Client.Views;
+using CodeBreaker.Shared.Models;
 
 namespace CodeBreaker.Client.Services;
 
@@ -14,7 +16,7 @@ public interface IGameHubLobbyClient
     Task<string?> JoinRoomAsync(string roomId, string playerName, CancellationToken ct = default);
 }
 
-public sealed class NavigationService
+public sealed class NavigationService : INavigationService
 {
     private readonly IGameHubLobbyClient _hubClient;
     private readonly ServerHealthChecker _healthChecker;
@@ -46,6 +48,31 @@ public sealed class NavigationService
         return (true, endpoint.HubUri, string.Empty);
     }
 
+    public void ShowLoginWindow()
+    {
+        if (_hubClient is not GameHubClient concreteClient)
+            throw new InvalidOperationException("Для LoginWindow требуется экземпляр GameHubClient.");
+
+        var login = new LoginWindow(concreteClient, this)
+        {
+            WindowStartupLocation = WindowStartupLocation.CenterScreen
+        };
+
+        Application.Current.MainWindow = login;
+        login.Show();
+    }
+
+    public void ShowRoomWindow(RoomStateDto initialRoomState, LevelDto? initialLevel = null)
+    {
+        if (_hubClient is not GameHubClient concreteClient)
+            throw new InvalidOperationException("Для RoomWindow требуется экземпляр GameHubClient.");
+
+        // Если у RoomWindow другой конструктор — поправь аргументы в этой строке
+        var room = new RoomWindow(concreteClient, this, initialRoomState, initialLevel);
+        Application.Current.MainWindow = room;
+        room.Show();
+    }
+
     public LobbyWindow ShowLobbyWindow(string playerName, Window? owner = null)
     {
         var lobby = new LobbyWindow(playerName)
@@ -59,7 +86,12 @@ public sealed class NavigationService
         lobby.CreateRoomRequested += form =>
             _hubClient.CreateRoomWithSettingsAsync(lobby.PlayerName, form);
 
-        lobby.Show();
+        var enteredRoom = lobby.ShowDialog() == true;
+        if (enteredRoom && _hubClient is GameHubClient concrete && concrete.LastRoomState is not null)
+        {
+            ShowRoomWindow(concrete.LastRoomState);
+        }
+
         return lobby;
     }
 }

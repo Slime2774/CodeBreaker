@@ -1,60 +1,177 @@
-﻿using System.Windows;
+﻿using System.Reflection;
+using System.Windows;
+using CodeBreaker.Client.Lobby;
 using CodeBreaker.Shared.Contracts;
 using CodeBreaker.Shared.Models;
 using Microsoft.AspNetCore.SignalR.Client;
 
 namespace CodeBreaker.Client.Services;
 
-public sealed class GameHubClient : IAsyncDisposable
+public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
 {
-    private readonly HubConnection _connection;
+    private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
+    private readonly Lock _connectionLock = new();
+
+    private HubConnection _connection;
+    private Uri _hubUri;
 
     public HubConnectionState State => _connection.State;
     public bool IsConnected => _connection.State == HubConnectionState.Connected;
-
+    public RoomStateDto? LastRoomState { get; private set; }
     public event Action<RoomStateDto>? RoomStateUpdated;
     public event Action<string, int>? PlayerSolvedLevel;
     public event Action<string>? ConnectionStatusChanged;
 
-    public GameHubClient(string hubUrl = "http://localhost:5000/gamehub")
+
+    public GameHubClient()
+        : this("http://localhost:5000/gamehub")
     {
-        _connection = new HubConnectionBuilder()
-            .WithUrl(hubUrl)
+    }
+
+    public GameHubClient(string hubUrl)
+    {
+        _hubUri = new Uri(hubUrl);
+        _connection = BuildConnection(_hubUri);
+    }
+
+    private HubConnection BuildConnection(Uri uri)
+    {
+        var connection = new HubConnectionBuilder()
+            .WithUrl(uri)
             .WithAutomaticReconnect()
             .Build();
 
-        RegisterServerEvents();
-        RegisterLifecycleEvents();
+        RegisterServerEvents(connection);
+        RegisterLifecycleEvents(connection);
+        return connection;
     }
 
-    private void RegisterServerEvents()
+    public async Task ConfigureEndpointAsync(Uri hubUri, CancellationToken ct = default)
     {
-        _connection.On<RoomStateDto>(nameof(IGameHubClient.RoomStateUpdated), state =>
+        ArgumentNullException.ThrowIfNull(hubUri);
+
+        HubConnection? oldConnection = null;
+
+        await _lifecycleLock.WaitAsync(ct);
+        try
         {
+            lock (_connectionLock)
+            {
+                if (_hubUri == hubUri)
+                    return;
+
+                oldConnection = _connection;
+                _hubUri = hubUri;
+                _connection = BuildConnection(hubUri);
+            }
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+
+        if (oldConnection is not null)
+            await oldConnection.DisposeAsync();
+    }
+
+    public Task<IReadOnlyList<OpenRoomItem>> GetOpenRoomsAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<OpenRoomItem>>([]);
+
+    public async Task<(bool Ok, string? RoomId, string? Error)> CreateRoomWithSettingsAsync(
+        string playerName,
+        LobbyCreateRoomForm settings,
+        CancellationToken ct = default)
+    {
+        var validationError = settings.Validate();
+        if (validationError is not null)
+            return (false, null, validationError);
+
+        try
+        {
+            var response = await CreateRoomAsync(playerName);
+            return (true, ExtractRoomId(response), null);
+        }
+        catch (Exception ex)
+        {
+            return (false, null, ex.Message);
+        }
+    }
+
+    async Task<string?> IGameHubLobbyClient.JoinRoomAsync(
+        string roomId,
+        string playerName,
+        CancellationToken ct)
+    {
+        var normalizedRoomId = LobbyCreateRoomForm.NormalizeRoomId(roomId) ?? roomId.Trim().ToUpperInvariant();
+        var response = await JoinRoomAsync(normalizedRoomId, playerName);
+        return ExtractRoomId(response);
+    }
+
+    private static string? ExtractRoomId(JoinRoomResponse? response)
+    {
+        if (response is null)
+            return null;
+
+        var type = response.GetType();
+        var direct = ReadStringProperty(type, response, "RoomId", "RoomCode", "Code");
+        if (!string.IsNullOrWhiteSpace(direct))
+            return direct;
+
+        var nested = ReadObjectProperty(type, response, "RoomState", "State", "Room");
+        if (nested is not null)
+        {
+            var nestedId = ReadStringProperty(nested.GetType(), nested, "RoomId", "RoomCode", "Code", "Id");
+            if (!string.IsNullOrWhiteSpace(nestedId))
+                return nestedId;
+        }
+
+        return null;
+    }
+
+    private static object? ReadObjectProperty(Type type, object instance, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            var prop = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.IgnoreCase);
+            if (prop is not null)
+                return prop.GetValue(instance);
+        }
+
+        return null;
+    }
+
+    private static string? ReadStringProperty(Type type, object instance, params string[] names) =>
+        ReadObjectProperty(type, instance, names) as string;
+
+    private void RegisterServerEvents(HubConnection connection)
+    {
+        connection.On<RoomStateDto>(nameof(IGameHubClient.RoomStateUpdated), state =>
+        {
+            LastRoomState = state;
             RunOnUiThread(() => RoomStateUpdated?.Invoke(state));
         });
 
-        _connection.On<string, int>(nameof(IGameHubClient.PlayerSolvedLevel), (playerName, levelId) =>
+        connection.On<string, int>(nameof(IGameHubClient.PlayerSolvedLevel), (playerName, levelId) =>
         {
             RunOnUiThread(() => PlayerSolvedLevel?.Invoke(playerName, levelId));
         });
     }
 
-    private void RegisterLifecycleEvents()
+    private void RegisterLifecycleEvents(HubConnection connection)
     {
-        _connection.Reconnecting += error =>
+        connection.Reconnecting += _ =>
         {
             RunOnUiThread(() => ConnectionStatusChanged?.Invoke("Соединение потеряно. Переподключение..."));
             return Task.CompletedTask;
         };
 
-        _connection.Reconnected += connectionId =>
+        connection.Reconnected += _ =>
         {
             RunOnUiThread(() => ConnectionStatusChanged?.Invoke("Соединение восстановлено."));
             return Task.CompletedTask;
         };
 
-        _connection.Closed += error =>
+        connection.Closed += error =>
         {
             var message = error is null ? "Отключено от сервера." : $"Соединение закрыто: {error.Message}";
             RunOnUiThread(() => ConnectionStatusChanged?.Invoke(message));
@@ -64,23 +181,41 @@ public sealed class GameHubClient : IAsyncDisposable
 
     public async Task ConnectAsync(CancellationToken cancellationToken = default)
     {
-        if (_connection.State != HubConnectionState.Disconnected)
-            return;
+        await _lifecycleLock.WaitAsync(cancellationToken);
+        try
+        {
+            var connection = GetConnection();
+            if (connection.State != HubConnectionState.Disconnected)
+                return;
 
-        await _connection.StartAsync(cancellationToken);
-        RunOnUiThread(() => ConnectionStatusChanged?.Invoke("Подключено к серверу."));
+            await connection.StartAsync(cancellationToken);
+            RunOnUiThread(() => ConnectionStatusChanged?.Invoke("Подключено к серверу."));
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
     }
 
     public async Task DisconnectAsync()
     {
-        if (_connection.State != HubConnectionState.Disconnected)
-            await _connection.StopAsync();
+        await _lifecycleLock.WaitAsync();
+        try
+        {
+            var connection = GetConnection();
+            if (connection.State != HubConnectionState.Disconnected)
+                await connection.StopAsync();
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
     }
 
     public async Task<JoinRoomResponse> CreateRoomAsync(string playerName)
     {
         await ConnectAsync();
-        return await _connection.InvokeAsync<JoinRoomResponse>(
+        return await GetConnection().InvokeAsync<JoinRoomResponse>(
             nameof(IGameHubServer.CreateRoom),
             playerName);
     }
@@ -88,7 +223,7 @@ public sealed class GameHubClient : IAsyncDisposable
     public async Task<JoinRoomResponse> JoinRoomAsync(string roomId, string playerName)
     {
         await ConnectAsync();
-        return await _connection.InvokeAsync<JoinRoomResponse>(
+        return await GetConnection().InvokeAsync<JoinRoomResponse>(
             nameof(IGameHubServer.JoinRoom),
             roomId,
             playerName);
@@ -99,15 +234,21 @@ public sealed class GameHubClient : IAsyncDisposable
         if (!IsConnected)
             return;
 
-        await _connection.InvokeAsync(nameof(IGameHubServer.LeaveRoom));
+        await GetConnection().InvokeAsync(nameof(IGameHubServer.LeaveRoom));
     }
 
     public async Task<SubmissionResultDto> SubmitCodeAsync(string code)
     {
         await ConnectAsync();
-        return await _connection.InvokeAsync<SubmissionResultDto>(
+        return await GetConnection().InvokeAsync<SubmissionResultDto>(
             nameof(IGameHubServer.SubmitCode),
             code);
+    }
+
+    private HubConnection GetConnection()
+    {
+        lock (_connectionLock)
+            return _connection;
     }
 
     private static void RunOnUiThread(Action action)
@@ -119,11 +260,25 @@ public sealed class GameHubClient : IAsyncDisposable
             return;
         }
 
-        dispatcher.Invoke(action);
+        if (!dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+            dispatcher.Invoke(action);
     }
 
     public async ValueTask DisposeAsync()
     {
-        await _connection.DisposeAsync();
+        await _lifecycleLock.WaitAsync();
+        try
+        {
+            var connection = GetConnection();
+            if (connection.State == HubConnectionState.Connected)
+                await connection.StopAsync();
+
+            await connection.DisposeAsync();
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+            _lifecycleLock.Dispose();
+        }
     }
 }
