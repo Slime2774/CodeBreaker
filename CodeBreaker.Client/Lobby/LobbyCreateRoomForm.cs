@@ -6,7 +6,8 @@ public sealed record OpenRoomItem(
     string Difficulty,
     int PlayersCount,
     int MaxPlayers,
-    string Status);
+    string Status,
+    DateTimeOffset? ReturnUntil = null);
 
 public sealed class LobbyCreateRoomForm
 {

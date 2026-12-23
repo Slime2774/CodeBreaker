@@ -76,16 +76,34 @@ public class RoomManager : IRoomManager
         }
     }
 
+    public bool ReserveSeat(Room room, string connectionId, DateTimeOffset now)
+    {
+        lock (room)
+        {
+            if (!room.IsMatchRunning || !room.Players.TryRemove(connectionId, out var player))
+                return false;
+
+            // Free the live connection for the lobby. The timer removes expired seats by id.
+            _connectionToRoom.TryRemove(connectionId, out _);
+            player.ConnectionId = $"reserved:{Guid.NewGuid():N}";
+            player.ReconnectUntil = now.AddMinutes(1);
+            room.Players[player.ConnectionId] = player;
+            _connectionToRoom[player.ConnectionId] = room.RoomId;
+            return true;
+        }
+    }
+
     public Player? Resume(Room room, string token, string connectionId)
     {
         lock (room)
         {
             var player = room.Players.Values.FirstOrDefault(p => p.ResumeToken == token);
-            if (player?.ReconnectUntil is not { } until || until <= DateTimeOffset.UtcNow ||
+            if (!room.IsMatchRunning || room.Game.Finished || player?.ReconnectUntil is not { } until || until <= DateTimeOffset.UtcNow ||
                 !_connectionToRoom.TryAdd(connectionId, room.RoomId)) return null;
             _connectionToRoom.TryRemove(player.ConnectionId, out _);
             room.Players.TryRemove(player.ConnectionId, out _);
             player.ConnectionId = connectionId;
+            room.Host ??= player.Name;
             player.ReconnectUntil = null;
             player.ResumeToken = Guid.NewGuid().ToString("N");
             room.Players[connectionId] = player;

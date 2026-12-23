@@ -5,6 +5,7 @@ namespace CodeBreaker.Server.Services;
 public interface IRoomManager
 {
     Room CreateRoom();
+    bool ReserveSeat(Room room, string connectionId, DateTimeOffset now);
     Player? Resume(Room room, string token, string connectionId);
     Room? GetRoom(string roomId);
     IReadOnlyList<Room> GetAllRooms() => [];

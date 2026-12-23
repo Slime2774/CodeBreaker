@@ -8,7 +8,7 @@ namespace CodeBreaker.Client.Services;
 public interface IGameHubLobbyClient
 {
     Task ConfigureEndpointAsync(Uri hubUri, CancellationToken ct = default);
-    Task<IReadOnlyList<OpenRoomItem>> GetOpenRoomsAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<OpenRoomItem>> GetOpenRoomsAsync(string playerName, CancellationToken ct = default);
     Task<(bool Ok, string? RoomId, string? Error)> CreateRoomWithSettingsAsync(
         string playerName,
         LobbyCreateRoomForm settings,
@@ -64,7 +64,7 @@ public sealed class NavigationService : INavigationService
 
         var isTransitioning = false;
 
-        lobby.RefreshRoomsRequested += () => _hubClient.GetOpenRoomsAsync();
+        lobby.RefreshRoomsRequested += () => _hubClient.GetOpenRoomsAsync(lobby.PlayerName);
         lobby.JoinRoomRequested += roomId =>
         {
             CurrentPlayerName = lobby.PlayerName;
