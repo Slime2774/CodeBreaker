@@ -1,4 +1,4 @@
-﻿using CodeBreaker.Shared.Contracts;
+using CodeBreaker.Shared.Contracts;
 using CodeBreaker.Shared.Models;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -104,6 +104,9 @@ static SandboxExecutionResult CompileAndRun(SandboxRequest request)
 
     var references = AppDomain.CurrentDomain
         .GetAssemblies()
+        .Append(typeof(LinkedList<>).Assembly)
+        .Append(typeof(SortedSet<>).Assembly)
+        .Distinct()
         .Where(a => !a.IsDynamic && !string.IsNullOrWhiteSpace(a.Location))
         .Select(a => MetadataReference.CreateFromFile(a.Location))
         .Cast<MetadataReference>()
@@ -127,6 +130,9 @@ static SandboxExecutionResult CompileAndRun(SandboxRequest request)
         return Error("CompilationError", string.Join(Environment.NewLine, formattedErrors));
     }
 
+    // Compilation has its own startup allowance in the parent process.
+    using var deadline = new Timer(_ => Environment.Exit(124), null,
+        request.TimeLimitMs > 0 ? request.TimeLimitMs : 3000, Timeout.Infinite);
     peStream.Seek(0, SeekOrigin.Begin);
     var loadContext = new AssemblyLoadContext($"SandboxCtx_{Guid.NewGuid():N}", isCollectible: true);
 
@@ -191,6 +197,7 @@ static SandboxExecutionResult CompileAndRun(SandboxRequest request)
             }
             catch (TargetInvocationException tie) when (tie.InnerException is not null)
             {
+                if (isHidden) return Error("RuntimeError", "Ошибка выполнения на скрытом тесте.", outcomes);
                 var inner = tie.InnerException;
                 var testLabel = isHidden ? $"скрытом тесте #{i + 1}" : $"тесте #{i + 1}";
                 return Error(
@@ -200,7 +207,8 @@ static SandboxExecutionResult CompileAndRun(SandboxRequest request)
             }
             catch (Exception ex)
             {
-                var testLabel = isHidden ? $"скрытом тесте #{i + 1}" : $"тесте #{i + 1}";
+                if (isHidden) return Error("RuntimeError", "Ошибка вызова на скрытом тесте.", outcomes);
+                var testLabel = $"тесте #{i + 1}";
                 return Error(
                     "RuntimeError",
                     $"Ошибка вызова {methodName} на {testLabel}: {ex.GetType().Name} — {ex.Message}",
@@ -214,9 +222,9 @@ static SandboxExecutionResult CompileAndRun(SandboxRequest request)
                 TestIndex: i,
                 Passed: passed,
                 IsHidden: isHidden,
-                Input: inputJson,
-                ActualOutput: actualOutput,
-                ExpectedOutput: expectedOutput));
+                Input: isHidden ? null : inputJson,
+                ActualOutput: isHidden ? null : actualOutput,
+                ExpectedOutput: isHidden ? null : expectedOutput));
         }
 
         var allPassed = outcomes.All(o => o.Passed);

@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using CodeBreaker.Client.Lobby;
 using CodeBreaker.Shared.Contracts;
 using CodeBreaker.Shared.Models;
@@ -10,42 +10,18 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
 {
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly Lock _connectionLock = new();
-    private readonly Lock _stateLock = new();
 
     private HubConnection _connection;
     private Uri _hubUri;
-    private RoomStateDto? _lastRoomState;
-    private RoomStateV4Dto? _lastRoomStateV4;
-    private LevelDto? _lastLevel;
-    private string? _lastLevelRoomId;
+
     private int _disposed;
-
     public HubConnectionState State => GetConnection().State;
-    public bool IsConnected => GetConnection().State == HubConnectionState.Connected;
-
-    public RoomStateDto? LastRoomState
-    {
-        get
-        {
-            lock (_stateLock)
-                return _lastRoomState;
-        }
-    }
-
-    public RoomStateV4Dto? LastRoomStateV4
-    {
-        get
-        {
-            lock (_stateLock)
-                return _lastRoomStateV4;
-        }
-    }
-
+    public bool IsConnected => State == HubConnectionState.Connected;
+    public RoomStateDto? LastRoomState { get; private set; }
     public event Action<RoomStateDto>? RoomStateUpdated;
-    public event Action<RoomStateV4Dto>? RoomStateV4Updated;
-    public event Action<MatchTimerDto>? TimerTick;
     public event Action<string, int>? PlayerSolvedLevel;
     public event Action<string>? ConnectionStatusChanged;
+
 
     public GameHubClient()
         : this("http://localhost:5000/gamehub")
@@ -62,46 +38,13 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
     {
         var connection = new HubConnectionBuilder()
             .WithUrl(uri)
-            .WithAutomaticReconnect()
+            .WithAutomaticReconnect([TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5),
+                TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(8)])
             .Build();
 
         RegisterServerEvents(connection);
         RegisterLifecycleEvents(connection);
         return connection;
-    }
-
-    public RoomStateDto? GetRoomStateFor(string? roomId)
-    {
-        lock (_stateLock)
-        {
-            if (_lastRoomState is null)
-                return null;
-
-            if (string.IsNullOrWhiteSpace(roomId) ||
-                string.Equals(_lastRoomState.RoomId, roomId, StringComparison.OrdinalIgnoreCase))
-            {
-                return _lastRoomState;
-            }
-
-            return null;
-        }
-    }
-
-    public LevelDto? GetInitialLevelFor(string? roomId)
-    {
-        lock (_stateLock)
-        {
-            if (_lastLevel is null)
-                return null;
-
-            if (string.IsNullOrWhiteSpace(roomId) ||
-                string.Equals(_lastLevelRoomId, roomId, StringComparison.OrdinalIgnoreCase))
-            {
-                return _lastLevel;
-            }
-
-            return null;
-        }
     }
 
     public async Task ConfigureEndpointAsync(Uri hubUri, CancellationToken ct = default)
@@ -121,9 +64,8 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
                 oldConnection = _connection;
                 _hubUri = hubUri;
                 _connection = BuildConnection(hubUri);
+                ClearRoomCache();
             }
-
-            ClearRoomCache();
         }
         finally
         {
@@ -134,182 +76,85 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
             await oldConnection.DisposeAsync();
     }
 
+    public string Name { get; private set; } = "";
+    public LevelDto? Level { get; private set; }
+    public RoomStateV4Dto? Snapshot { get; private set; }
+    private string? resumeToken;
+    private string? levelRoomId;
+
+    public RoomStateDto? GetRoomStateFor(string roomId) =>
+        LastRoomState is { } state && state.RoomId == roomId ? state : null;
+
+    public LevelDto? GetInitialLevelFor(string roomId) =>
+        levelRoomId == roomId ? Level : null;
+    public event Action<RoomStateV4Dto>? Updated;
+    public event Action<MatchTimerDto>? Tick;
+
     public async Task<IReadOnlyList<OpenRoomItem>> GetOpenRoomsAsync(CancellationToken ct = default)
     {
         await ConnectAsync(ct);
-        var rooms = await GetConnection().InvokeAsync<List<OpenRoomDto>>(
-            nameof(IGameHubServer.GetOpenRooms),
-            ct);
-
-        if (rooms is null || rooms.Count == 0)
-            return [];
-
-        return rooms
-            .Select(r => new OpenRoomItem(
-                RoomId: r.RoomId,
-                GameMode: r.Mode.ToString(),
-                Difficulty: r.Difficulty,
-                PlayersCount: r.PlayersCount,
-                MaxPlayers: r.MaxPlayers,
-                Status: r.Status))
-            .ToList();
+        var rooms = await GetConnection().InvokeAsync<OpenRoomDto[]>("GetOpenRooms", ct);
+        return rooms.Select(r => new OpenRoomItem(r.RoomId, r.Mode.ToString(), r.Difficulty,
+            r.PlayersCount, r.MaxPlayers, r.Status)).ToArray();
     }
 
-    public async Task<(bool Ok, string? RoomId, string? Error)> CreateRoomWithSettingsAsync(
-        string playerName,
-        LobbyCreateRoomForm settings,
-        CancellationToken ct = default)
+    private string? Remember(JoinRoomResponse response, string name)
     {
-        var validationError = settings.Validate();
-        if (validationError is not null)
-            return (false, null, validationError);
-
-        try
-        {
-            await ConnectAsync(ct);
-            var roomSettings = ToRoomSettingsDto(settings);
-            var response = await GetConnection().InvokeAsync<JoinRoomResponse>(
-                nameof(IGameHubServer.CreateRoomWithSettings),
-                playerName,
-                roomSettings,
-                ct);
-
-            if (!response.Success)
-                return (false, null, response.ErrorMessage ?? "Не удалось создать комнату.");
-
-            if (response.RoomState is null || string.IsNullOrWhiteSpace(response.RoomState.RoomId))
-                return (false, null, "Сервер не вернул состояние созданной комнаты.");
-
-            RememberJoinResponse(response);
-            return (true, response.RoomState.RoomId, null);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            return (false, null, ex.Message);
-        }
-    }
-
-    async Task<string?> IGameHubLobbyClient.JoinRoomAsync(
-        string roomId,
-        string playerName,
-        CancellationToken ct)
-    {
-        var normalizedRoomId = LobbyCreateRoomForm.NormalizeRoomId(roomId)
-                               ?? roomId.Trim().ToUpperInvariant();
-
-        await ConnectAsync(ct);
-        var response = await GetConnection().InvokeAsync<JoinRoomResponse>(
-            nameof(IGameHubServer.JoinRoom),
-            normalizedRoomId,
-            playerName,
-            ct);
-
-        if (!response.Success)
-            return response.ErrorMessage ?? "Не удалось войти в комнату.";
-
-        if (response.RoomState is null || string.IsNullOrWhiteSpace(response.RoomState.RoomId))
-            return "Сервер не вернул состояние комнаты.";
-
-        RememberJoinResponse(response);
+        if (!response.Success || response.RoomState == null)
+            return response.ErrorMessage ?? "Ошибка входа.";
+        Name = name;
+        LastRoomState = response.RoomState;
+        Level = response.CurrentLevel;
+        levelRoomId = response.RoomState.RoomId;
+        resumeToken = response.ResumeToken;
         return null;
     }
 
-    private static RoomSettingsDto ToRoomSettingsDto(LobbyCreateRoomForm form)
+    public async Task<(bool Ok, string? RoomId, string? Error)> CreateRoomWithSettingsAsync(
+        string playerName, LobbyCreateRoomForm form, CancellationToken ct = default)
     {
-        var mode = Enum.TryParse<GameMode>(form.GameMode, ignoreCase: true, out var parsedMode)
-            ? parsedMode
-            : GameMode.Race;
-
-        var bracketMode = Enum.TryParse<BracketMode>(form.BracketMode, ignoreCase: true, out var parsedBracket)
-            ? parsedBracket
-            : BracketMode.PowerOfTwoOnly;
-
-        return new RoomSettingsDto(
-            Mode: mode,
-            Difficulty: string.IsNullOrWhiteSpace(form.Difficulty) ? "Mix" : form.Difficulty.Trim(),
-            LevelCount: form.LevelCount,
-            DurationSec: form.DurationMinutes * 60,
-            AllowViewOpponentCode: form.AllowViewOpponentCode,
-            EnableFreeze: form.EnableFreeze,
-            BracketMode: bracketMode);
+        if (form.Validate() is { } validation) return (false, null, validation);
+        await ConnectAsync(ct);
+        var settings = new RoomSettingsDto(Enum.Parse<GameMode>(form.GameMode), form.Difficulty,
+            form.LevelCount, form.DurationMinutes * 60, form.AllowViewOpponentCode,
+            form.EnableFreeze, Enum.Parse<BracketMode>(form.BracketMode),
+            Unlimited: form.GameMode == "Race" && form.DurationMinutes == 0);
+        var result = await GetConnection().InvokeAsync<JoinRoomResponse>("CreateRoomWithSettings", playerName, settings, ct);
+        var error = Remember(result, playerName);
+        return (error == null, result.RoomState?.RoomId, error);
     }
 
-    private void RememberRoomState(RoomStateDto state)
+    async Task<string?> IGameHubLobbyClient.JoinRoomAsync(string roomId, string playerName, CancellationToken ct)
     {
-        lock (_stateLock)
-        {
-            _lastRoomState = state;
-            if (!string.Equals(_lastLevelRoomId, state.RoomId, StringComparison.OrdinalIgnoreCase))
-            {
-                _lastLevel = null;
-                _lastLevelRoomId = null;
-            }
-        }
+        await ConnectAsync(ct);
+        return Remember(await GetConnection().InvokeAsync<JoinRoomResponse>("JoinRoom", roomId, playerName, ct), playerName);
     }
 
-    private void RememberRoomStateV4(RoomStateV4Dto state)
-    {
-        lock (_stateLock)
-            _lastRoomStateV4 = state;
-    }
-
-    private void RememberJoinResponse(JoinRoomResponse response)
-    {
-        if (!response.Success || response.RoomState is null)
-            return;
-
-        lock (_stateLock)
-        {
-            _lastRoomState = response.RoomState;
-            _lastLevel = response.CurrentLevel;
-            _lastLevelRoomId = response.RoomState.RoomId;
-        }
-    }
-
-    private void ClearRoomCache()
-    {
-        lock (_stateLock)
-        {
-            _lastRoomState = null;
-            _lastRoomStateV4 = null;
-            _lastLevel = null;
-            _lastLevelRoomId = null;
-        }
-    }
+    public Task StartAsync(string room) => GetConnection().InvokeAsync("StartMatch", room);
+    public Task<SubmissionResultDto> SamplesAsync(string code) =>
+        GetConnection().InvokeAsync<SubmissionResultDto>("RunSamples", code);
+    public Task<LevelDto?> CurrentAsync() => GetConnection().InvokeAsync<LevelDto?>("GetCurrentLevel");
+    public Task<SolutionDto[]> SolutionsAsync(int level) => GetConnection().InvokeAsync<SolutionDto[]>("GetOpponentSolutions", level);
+    public Task<LeaderDto[]> LeadersAsync() => GetConnection().InvokeAsync<LeaderDto[]>("GetLeaderboard");
+    public Task<HistoryDto[]> HistoryAsync(string name) => GetConnection().InvokeAsync<HistoryDto[]>("GetMatchHistory", name);
+    public Task<int[]> SolvedAsync(string name) => GetConnection().InvokeAsync<int[]>("GetSolvedLevels", name);
 
     private void RegisterServerEvents(HubConnection connection)
     {
+        connection.On<RoomStateV4Dto>("RoomStateV4Updated", state => RunOnUiThread(() =>
+        {
+            Snapshot = state;
+            Updated?.Invoke(state);
+        }));
+        connection.On<MatchTimerDto>("TimerTick", timer => RunOnUiThread(() => Tick?.Invoke(timer)));
         connection.On<RoomStateDto>(nameof(IGameHubClient.RoomStateUpdated), state =>
         {
-            if (!ReferenceEquals(GetConnection(), connection))
-                return;
-
-            RememberRoomState(state);
+            LastRoomState = state;
             RunOnUiThread(() => RoomStateUpdated?.Invoke(state));
-        });
-
-        connection.On<RoomStateV4Dto>(nameof(IGameHubClient.RoomStateV4Updated), state =>
-        {
-            if (!ReferenceEquals(GetConnection(), connection))
-                return;
-
-            RememberRoomStateV4(state);
-            RunOnUiThread(() => RoomStateV4Updated?.Invoke(state));
-        });
-
-        connection.On<MatchTimerDto>(nameof(IGameHubClient.TimerTick), timer =>
-        {
-            if (!ReferenceEquals(GetConnection(), connection))
-                return;
-
-            RunOnUiThread(() => TimerTick?.Invoke(timer));
         });
 
         connection.On<string, int>(nameof(IGameHubClient.PlayerSolvedLevel), (playerName, levelId) =>
         {
-            if (!ReferenceEquals(GetConnection(), connection))
-                return;
-
             RunOnUiThread(() => PlayerSolvedLevel?.Invoke(playerName, levelId));
         });
     }
@@ -318,27 +163,27 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
     {
         connection.Reconnecting += _ =>
         {
-            if (!ReferenceEquals(GetConnection(), connection))
-                return Task.CompletedTask;
-
             RunOnUiThread(() => ConnectionStatusChanged?.Invoke("Соединение потеряно. Переподключение..."));
             return Task.CompletedTask;
         };
 
-        connection.Reconnected += _ =>
+        connection.Reconnected += async _ =>
         {
-            if (!ReferenceEquals(GetConnection(), connection))
-                return Task.CompletedTask;
-
-            RunOnUiThread(() => ConnectionStatusChanged?.Invoke("Соединение восстановлено."));
-            return Task.CompletedTask;
+            try
+            {
+                if (LastRoomState != null && resumeToken != null)
+                {
+                    var response = await connection.InvokeAsync<JoinRoomResponse>("ResumeRoom", LastRoomState.RoomId, resumeToken);
+                    if (Remember(response, Name) is { } error) throw new InvalidOperationException(error);
+                }
+                RunOnUiThread(() => ConnectionStatusChanged?.Invoke("Соединение восстановлено."));
+            }
+            catch (Exception ex) { RunOnUiThread(() => ConnectionStatusChanged?.Invoke(ex.Message)); }
         };
 
         connection.Closed += error =>
         {
-            if (!ReferenceEquals(GetConnection(), connection))
-                return Task.CompletedTask;
-
+            if (connection != GetConnection()) return Task.CompletedTask;
             ClearRoomCache();
             var message = error is null ? "Отключено от сервера." : $"Соединение закрыто: {error.Message}";
             RunOnUiThread(() => ConnectionStatusChanged?.Invoke(message));
@@ -372,8 +217,6 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
             var connection = GetConnection();
             if (connection.State != HubConnectionState.Disconnected)
                 await connection.StopAsync();
-
-            ClearRoomCache();
         }
         finally
         {
@@ -384,39 +227,36 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
     public async Task<JoinRoomResponse> CreateRoomAsync(string playerName)
     {
         await ConnectAsync();
-        var response = await GetConnection().InvokeAsync<JoinRoomResponse>(
+        return await GetConnection().InvokeAsync<JoinRoomResponse>(
             nameof(IGameHubServer.CreateRoom),
             playerName);
-
-        RememberJoinResponse(response);
-        return response;
     }
 
     public async Task<JoinRoomResponse> JoinRoomAsync(string roomId, string playerName)
     {
         await ConnectAsync();
-        var response = await GetConnection().InvokeAsync<JoinRoomResponse>(
+        return await GetConnection().InvokeAsync<JoinRoomResponse>(
             nameof(IGameHubServer.JoinRoom),
             roomId,
             playerName);
-
-        RememberJoinResponse(response);
-        return response;
     }
 
-    public async Task StartMatchAsync(string roomId, CancellationToken cancellationToken = default)
+    private void ClearRoomCache()
     {
-        await ConnectAsync(cancellationToken);
-        await GetConnection().InvokeAsync(nameof(IGameHubServer.StartMatch), roomId, cancellationToken);
+        resumeToken = null;
+        LastRoomState = null;
+        Snapshot = null;
+        Level = null;
+        levelRoomId = null;
     }
 
     public async Task LeaveRoomAsync()
     {
+        ClearRoomCache();
         if (!IsConnected)
             return;
 
         await GetConnection().InvokeAsync(nameof(IGameHubServer.LeaveRoom));
-        ClearRoomCache();
     }
 
     public async Task<SubmissionResultDto> SubmitCodeAsync(string code)
@@ -448,9 +288,7 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            return;
-
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         await _lifecycleLock.WaitAsync();
         try
         {

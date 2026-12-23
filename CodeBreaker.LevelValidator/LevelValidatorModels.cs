@@ -1,8 +1,11 @@
-﻿namespace CodeBreaker.LevelValidator;
+namespace CodeBreaker.LevelValidator;
 
 public sealed class LevelValidatorConfig
 {
     public int LevelId { get; set; }
+    public string Difficulty { get; init; } = "";
+    public string Category { get; init; } = "";
+    public string[] Tags { get; init; } = [];
     public string Title { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public string MethodSignature { get; set; } = string.Empty;

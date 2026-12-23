@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using CodeBreaker.Client.Lobby;
 using CodeBreaker.Client.Views;
 using CodeBreaker.Shared.Models;
@@ -76,6 +76,9 @@ public sealed class NavigationService : INavigationService
             return _hubClient.CreateRoomWithSettingsAsync(lobby.PlayerName, form);
         };
 
+        if (_hubClient is GameHubClient client)
+            lobby.OpenLeaderboardRequested += () => new LeaderboardWindow(client, lobby.PlayerName) { Owner = lobby }.ShowDialog();
+
         lobby.RoomEntered += args =>
         {
             if (isTransitioning)
@@ -117,21 +120,13 @@ public sealed class NavigationService : INavigationService
             createdRoomForm?.LevelCount ?? 1,
             Array.Empty<PlayerDto>());
 
-        var roomWindow = new RoomWindow(hubClient, this, roomState, initialLevel)
+        var roomWindow = new RoomWindow(hubClient, this, roomState, initialLevel ?? hubClient.GetInitialLevelFor(effectiveRoomId))
         {
             WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
 
         if (!string.IsNullOrWhiteSpace(effectiveRoomId))
             roomWindow.Title = $"CodeBreaker — Комната {effectiveRoomId}";
-
-        if (createdRoomForm is not null)
-        {
-            roomWindow.ApplyModeHeader(
-                gameMode: createdRoomForm.GameMode,
-                badgeText: $"{createdRoomForm.GameMode} · Уровней: {createdRoomForm.LevelCount}",
-                isFrozen: createdRoomForm.EnableFreeze);
-        }
 
         if (Application.Current is not null)
             Application.Current.MainWindow = roomWindow;

@@ -20,587 +20,263 @@ public sealed class GameHub(
     ILogger<GameHub> logger) : Hub<IGameHubClient>, IGameHubServer
 {
     private const int MaxCodeSizeBytes = 10 * 1024;
-    private const int DefaultTimeLimitMs = 3000;
-    private const int DefaultMemoryLimitMb = 128;
-    private const int DefaultMaxRoomPlayers = 16;
-    private const int DefaultWrongAttemptPenaltySeconds = 300;
-    private const int StandardAcceptedScore = 100;
-    private const int BlitzAcceptedScore = 200;
-    private const int BlitzWrongAttemptPenaltyPercent = 10;
-    private const int BlitzWrongAttemptScorePenalty = BlitzAcceptedScore * BlitzWrongAttemptPenaltyPercent / 100;
     private static readonly TimeSpan SubmitCooldown = TimeSpan.FromSeconds(2);
 
-    public async Task<JoinRoomResponse> CreateRoom(string playerName)
-        => await CreateRoomWithSettings(playerName, null);
+    public Task<JoinRoomResponse> CreateRoom(string playerName) => CreateRoomWithSettings(playerName, null);
 
     public async Task<JoinRoomResponse> CreateRoomWithSettings(string playerName, RoomSettingsDto? settings)
     {
-        if (string.IsNullOrWhiteSpace(playerName))
-        {
-            logger.LogWarning("CreateRoom отклонён: пустое имя игрока (ConnectionId={ConnectionId}).", Context.ConnectionId);
-            return new JoinRoomResponse(false, "Имя игрока не может быть пустым.", null, null);
-        }
+        if (string.IsNullOrWhiteSpace(playerName) || playerName.Trim().Length > 24 ||
+            roomManager.GetByConnectionId(Context.ConnectionId).Room != null)
+            return Failure("Проверьте имя и выйдите из предыдущей комнаты.");
 
+        var s = settings ?? new();
+        if (!Enum.IsDefined(s.Mode) || !Enum.IsDefined(s.BracketMode) ||
+            s.Difficulty is not ("Easy" or "Medium" or "Hard" or "Mix"))
+            return Failure("Проверьте режим и сложность.");
+        int duration = s.Mode switch
+        {
+            GameMode.Sprint => 900,
+            GameMode.Blitz => Math.Clamp(s.DurationSec, 180, 300),
+            _ => s.DurationSec <= 0 ? 1800 : Math.Min(s.DurationSec, 14400)
+        };
+        var levels = levelLoader.Levels.Where(l => s.Difficulty == "Mix" || l.Difficulty == s.Difficulty)
+            .Select(l => l.LevelId).ToArray();
+        if (levels.Length == 0) return Failure("Нет задач выбранной сложности.");
+        int count = s.Mode switch
+        {
+            GameMode.BattleRoyale => 4,
+            GameMode.Blitz => Math.Clamp(s.LevelCount, 3, 5),
+            _ => Math.Max(1, s.LevelCount)
+        };
         var room = roomManager.CreateRoom();
-        var joinResult = roomManager.JoinRoom(room.RoomId, Context.ConnectionId, playerName);
-
-        if (!joinResult.Success || joinResult.Room is null || joinResult.Player is null)
-        {
-            logger.LogWarning(
-                "CreateRoom не удался для {PlayerName} (ConnectionId={ConnectionId}): {Error}",
-                playerName,
-                Context.ConnectionId,
-                joinResult.ErrorMessage);
-            return new JoinRoomResponse(false, joinResult.ErrorMessage ?? "Не удалось создать комнату.", null, null);
-        }
-
-        var normalized = NormalizeSettings(settings);
-        room.Settings = normalized;
-        room.DurationSec = normalized.DurationSec;
-
-        var state = matchTimerService.GetOrCreateState(room.RoomId, normalized);
-        state.Settings = normalized;
-        state.DurationSec = normalized.DurationSec;
-
-        try
-        {
-            await Groups.AddToGroupAsync(Context.ConnectionId, room.RoomId);
-
-            logger.LogInformation(
-                "Сессия создана: комната {RoomId}, режим {Mode}, создатель {PlayerName} (ConnectionId={ConnectionId}).",
-                room.RoomId,
-                normalized.Mode,
-                joinResult.Player.Name,
-                Context.ConnectionId);
-
-            await BroadcastRoomState(room);
-
-            var roomState = room.ToDto(GetEffectiveTotalLevels(room));
-            var currentLevel = levelLoader.GetLevelDto(joinResult.Player.CurrentLevel);
-            return new JoinRoomResponse(true, null, roomState, currentLevel);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(
-                ex,
-                "Не удалось добавить соединение {ConnectionId} в группу или разослать состояние комнаты {RoomId}.",
-                Context.ConnectionId,
-                room.RoomId);
-
-            var roomState = room.ToDto(GetEffectiveTotalLevels(room));
-            var currentLevel = levelLoader.GetLevelDto(joinResult.Player.CurrentLevel);
-            return new JoinRoomResponse(true, null, roomState, currentLevel);
-        }
+        room.LevelIds = levels.Take(count).ToArray();
+        room.DurationSec = duration;
+        room.Settings = s with { LevelCount = room.LevelIds.Length, DurationSec = duration };
+        matchTimerService.GetOrCreateState(room.RoomId, room.Settings);
+        return await JoinRoom(room.RoomId, playerName);
     }
 
-    public Task<IReadOnlyList<OpenRoomDto>> GetOpenRooms()
-    {
-        var rooms = roomManager.GetAllRooms();
-        var result = new List<OpenRoomDto>(rooms.Count);
-
-        foreach (var room in rooms)
-        {
-            var playersCount = room.Players.Count;
-            if (playersCount == 0)
-                continue;
-
-            var state = matchTimerService.GetState(room.RoomId);
-            if (state?.IsExpired == true)
-                continue;
-
-            var settings = state?.Settings ?? room.Settings;
-            var status = state?.IsRunning == true ? "InProgress" : "Waiting";
-
-            result.Add(new OpenRoomDto(
-                RoomId: room.RoomId,
-                Mode: settings.Mode,
-                Difficulty: settings.Difficulty,
-                PlayersCount: playersCount,
-                MaxPlayers: DefaultMaxRoomPlayers,
-                Status: status));
-        }
-
-        IReadOnlyList<OpenRoomDto> ordered = result
-            .OrderBy(r => r.Status == "Waiting" ? 0 : 1)
-            .ThenBy(r => r.RoomId, StringComparer.Ordinal)
-            .ToList();
-
-        return Task.FromResult(ordered);
-    }
+    public Task<IReadOnlyList<OpenRoomDto>> GetOpenRooms() =>
+        Task.FromResult<IReadOnlyList<OpenRoomDto>>(roomManager.GetAllRooms()
+            .Where(r => !r.IsMatchRunning && !r.Game.Finished && r.Players.Count is > 0 and < 16)
+            .OrderBy(r => r.RoomId)
+            .Select(r => new OpenRoomDto(r.RoomId, r.Settings.Mode, r.Settings.Difficulty,
+                r.Players.Count, 16, "Waiting")).ToArray());
 
     public async Task StartMatch(string roomId)
     {
-        var room = roomManager.GetRoom(roomId);
-        if (room is null)
-            return;
+        var (room, host) = roomManager.GetByConnectionId(Context.ConnectionId);
+        if (room == null || room.RoomId != roomId || host == null || host.Name != room.Host)
+            throw new HubException("Только создатель комнаты может начать матч.");
 
-        var state = matchTimerService.GetOrCreateState(room.RoomId, room.Settings);
-        matchTimerService.StartMatch(room.RoomId, state.Settings);
-
-        room.Settings = state.Settings;
-        room.DurationSec = state.DurationSec;
-        room.MatchEndsAtUtc = state.EndsAtUtc;
-        room.IsMatchRunning = true;
-        room.IsBoardFrozen = false;
-        room.FreezeUntilUtc = null;
-
-        if (room.CurrentMatchId is null)
+        lock (room)
         {
-            try
+            if (room.IsMatchRunning || room.Saving || room.Players.Values.Any(p => p.ReconnectUntil != null))
+                throw new HubException("Дождитесь завершения матча или переподключения игроков.");
+            if (room.Settings.Mode == GameMode.BattleRoyale)
             {
-                var match = await matchHistory.StartMatchAsync(
-                    room.RoomId,
-                    room.Settings.Mode.ToString(),
-                    room.Settings.Difficulty,
-                    JsonSerializer.Serialize(room.Settings),
-                    DateTime.UtcNow,
-                    CancellationToken.None);
-                room.CurrentMatchId = match.Id;
+                if (!MatchEngine.ValidSize(room.Players.Count, room.Settings.BracketMode))
+                    throw new HubException("Нужно чётное число участников 2–16. PowerOfTwoOnly допускает 2, 4, 8 или 16.");
+                if (room.LevelIds.Length < Math.Ceiling(Math.Log2(room.Players.Count)))
+                    throw new HubException("Недостаточно задач для сетки.");
             }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Не удалось создать запись матча в SQLite для комнаты {RoomId}.", room.RoomId);
-            }
-        }
 
-        await Clients.Group(room.RoomId).TimerTick(state.ToTimerDto(DateTimeOffset.UtcNow));
+            room.CurrentMatchId = null;
+            room.IsMatchRunning = true;
+            matchTimerService.StartMatch(roomId, room.Settings);
+            var state = matchTimerService.GetOrCreateState(roomId);
+            room.MatchEndsAtUtc = state.EndsAtUtc;
+            room.Game.Start(room, state, DateTimeOffset.UtcNow);
+        }
+        try
+        {
+            var match = await matchHistory.StartMatchAsync(room.RoomId, room.Settings.Mode.ToString(),
+                room.Settings.Difficulty, JsonSerializer.Serialize(room.Settings), DateTime.UtcNow);
+            room.CurrentMatchId = match.Id;
+        }
+        catch (Exception ex) { logger.LogError(ex, "Ошибка создания матча {Room}", roomId); }
         await BroadcastRoomState(room);
     }
 
+    private static JoinRoomResponse Failure(string message) => new(false, message, null, null);
+
     public async Task<JoinRoomResponse> JoinRoom(string roomId, string playerName)
     {
-        if (string.IsNullOrWhiteSpace(playerName))
-        {
-            logger.LogWarning("JoinRoom отклонён: пустое имя игрока (RoomId={RoomId}, ConnectionId={ConnectionId}).", roomId, Context.ConnectionId);
-            return new JoinRoomResponse(false, "Имя игрока не может быть пустым.", null, null);
-        }
+        if (playerName?.Trim().Length > 24) return Failure("Слишком длинное имя.");
+        var result = roomManager.JoinRoom(roomId, Context.ConnectionId, playerName ?? "");
+        if (result.Room == null || result.Player == null) return Failure(result.ErrorMessage ?? "Ошибка входа.");
+        return await Enter(result.Room, result.Player);
+    }
 
-        var joinResult = roomManager.JoinRoom(roomId, Context.ConnectionId, playerName);
+    public async Task<JoinRoomResponse> ResumeRoom(string roomId, string token)
+    {
+        var room = roomManager.GetRoom(roomId);
+        if (room == null || roomManager.Resume(room, token, Context.ConnectionId) is not { } player)
+            return Failure("Время переподключения истекло.");
+        return await Enter(room, player);
+    }
 
-        if (!joinResult.Success || joinResult.Room is null || joinResult.Player is null)
-        {
-            logger.LogWarning(
-                "JoinRoom отклонён: комната {RoomId}, игрок {PlayerName} (ConnectionId={ConnectionId}), причина: {Error}",
-                roomId,
-                playerName,
-                Context.ConnectionId,
-                joinResult.ErrorMessage);
-            return new JoinRoomResponse(false, joinResult.ErrorMessage, null, null);
-        }
+    private async Task<JoinRoomResponse> Enter(Room room, Player player)
+    {
+        await Groups.AddToGroupAsync(Context.ConnectionId, room.RoomId);
+        await BroadcastRoomState(room);
+        return new(true, null, room.ToDto(room.Settings.LevelCount), await GetCurrentLevel(), player.ResumeToken);
+    }
 
-        var room = joinResult.Room;
-        var totalLevels = GetEffectiveTotalLevels(room);
-
-        try
-        {
-            await Groups.AddToGroupAsync(Context.ConnectionId, room.RoomId);
-
-            logger.LogInformation(
-                "Игрок вошёл в комнату: {PlayerName} -> {RoomId} (ConnectionId={ConnectionId}, игроков={PlayerCount}).",
-                joinResult.Player.Name,
-                room.RoomId,
-                Context.ConnectionId,
-                room.Players.Count);
-
-            await BroadcastRoomState(room);
-
-            var roomState = room.ToDto(totalLevels);
-            var currentLevel = levelLoader.GetLevelDto(joinResult.Player.CurrentLevel);
-            return new JoinRoomResponse(true, null, roomState, currentLevel);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(
-                ex,
-                "Не удалось добавить соединение {ConnectionId} в группу или разослать состояние комнаты {RoomId}.",
-                Context.ConnectionId,
-                room.RoomId);
-
-            var roomState = room.ToDto(totalLevels);
-            var currentLevel = levelLoader.GetLevelDto(joinResult.Player.CurrentLevel);
-            return new JoinRoomResponse(true, null, roomState, currentLevel);
-        }
+    public Task<LevelDto?> GetCurrentLevel()
+    {
+        var (room, player) = roomManager.GetByConnectionId(Context.ConnectionId);
+        return Task.FromResult(room == null || player == null ? null :
+            levelLoader.GetLevelDto(room.LevelId(player.CurrentLevel)));
     }
 
     public async Task LeaveRoom()
     {
-        var connectionId = Context.ConnectionId;
-        var (room, _) = roomManager.RemovePlayer(connectionId);
-
-        if (room is null)
-            return;
-
-        try
+        var id = Context.ConnectionId;
+        var (room, player) = roomManager.GetByConnectionId(id);
+        if (room == null || player == null) return;
+        var state = matchTimerService.GetOrCreateState(room.RoomId, room.Settings);
+        lock (room)
         {
-            await Groups.RemoveFromGroupAsync(connectionId, room.RoomId);
+            if (state.IsRunning && room.Settings.Mode == GameMode.BattleRoyale)
+                room.Game.Withdraw(room, state, player.Name, DateTimeOffset.UtcNow);
+            roomManager.RemovePlayer(id);
         }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Не удалось удалить соединение {ConnectionId} из группы комнаты {RoomId} при выходе.", connectionId, room.RoomId);
-        }
-
-        if (!room.Players.IsEmpty)
-        {
-            try
-            {
-                await BroadcastRoomState(room);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Не удалось разослать RoomStateUpdated в комнату {RoomId} после выхода игрока.", room.RoomId);
-            }
-        }
+        await Groups.RemoveFromGroupAsync(id, room.RoomId);
+        if (room.Players.IsEmpty) matchTimerService.RemoveRoom(room.RoomId);
         else
         {
-            matchTimerService.RemoveRoom(room.RoomId);
-            logger.LogInformation("Комната {RoomId} опустела и удалена.", room.RoomId);
+            if (room.Game.Finished) await Save(room, state);
+            await BroadcastRoomState(room);
         }
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
-        var connectionId = Context.ConnectionId;
-        var (room, _) = roomManager.RemovePlayer(connectionId);
-
-        if (room is not null)
+        var (room, player) = roomManager.GetByConnectionId(Context.ConnectionId);
+        if (room != null && player != null && room.IsMatchRunning)
         {
-            try
-            {
-                await Groups.RemoveFromGroupAsync(connectionId, room.RoomId);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Не удалось удалить соединение {ConnectionId} из группы комнаты {RoomId} при отключении.", connectionId, room.RoomId);
-            }
-
-            if (!room.Players.IsEmpty)
-            {
-                try
-                {
-                    await BroadcastRoomState(room);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogWarning(ex, "Не удалось разослать RoomStateUpdated в комнату {RoomId} при отключении игрока.", room.RoomId);
-                }
-            }
-            else
-            {
-                matchTimerService.RemoveRoom(room.RoomId);
-                logger.LogInformation("Комната {RoomId} опустела после отключения и удалена.", room.RoomId);
-            }
+            lock (room) player.ReconnectUntil = DateTimeOffset.UtcNow.AddSeconds(30);
+            await BroadcastRoomState(room);
         }
-
+        else await LeaveRoom();
         await base.OnDisconnectedAsync(exception);
     }
 
-    public async Task<SubmissionResultDto> SubmitCode(string code)
+    public Task<LeaderDto[]> GetLeaderboard() => matchHistory.GetLeaderboard();
+    public Task<HistoryDto[]> GetMatchHistory(string nickname) => matchHistory.GetMatchHistory(nickname);
+    public Task<int[]> GetSolvedLevels(string nickname) => matchHistory.GetSolvedLevels(nickname);
+
+    public Task<SolutionDto[]> GetOpponentSolutions(int levelId)
     {
-        var connectionId = Context.ConnectionId;
-
-        var (room, player) = roomManager.GetByConnectionId(connectionId);
-        if (room is null || player is null)
+        var (room, player) = roomManager.GetByConnectionId(Context.ConnectionId);
+        if (room == null || player == null || !room.Settings.AllowViewOpponentCode)
+            throw new HubException("Автор комнаты скрыл решения.");
+        lock (room)
         {
-            logger.LogWarning("SubmitCode отклонён: ConnectionId={ConnectionId} не состоит в комнате.", connectionId);
-            return Reject("NotInRoom", "Вы не находитесь в комнате.");
+            if (!room.Game.Finished && (!player.Solutions.ContainsKey(levelId) ||
+                matchTimerService.GetState(room.RoomId)?.IsFrozen(DateTimeOffset.UtcNow) == true))
+                throw new HubException("Решения пока недоступны.");
+            return Task.FromResult(room.Players.Values.Where(p => p != player && p.Solutions.ContainsKey(levelId))
+                .Select(p => new SolutionDto(p.Name, p.Solutions[levelId])).ToArray());
         }
+    }
 
-        var timerState = matchTimerService.GetOrCreateState(room.RoomId, room.Settings);
-        bool IsTimeExpired() =>
-            timerState.IsExpired ||
-            (timerState.IsRunning && timerState.GetRemainingSeconds(DateTimeOffset.UtcNow) <= 0);
+    public Task<SubmissionResultDto> RunSamples(string code) => Check(code, true);
+    public Task<SubmissionResultDto> SubmitCode(string code) => Check(code, false);
 
-        if (IsTimeExpired())
-            return Reject("TimeExpired", "Время матча вышло.");
-
-        if (string.IsNullOrWhiteSpace(code))
-            return Reject("EmptyCode", "Код решения не может быть пустым.");
-
-        var codeSizeBytes = Encoding.UTF8.GetByteCount(code);
-        if (codeSizeBytes > MaxCodeSizeBytes)
-        {
-            logger.LogWarning(
-                "Лимит размера кода превышен: игрок {PlayerName}, комната {RoomId}, размер={CodeSizeBytes} байт (лимит={MaxBytes}).",
-                player.Name, room.RoomId, codeSizeBytes, MaxCodeSizeBytes);
-
-            return Reject(
-                "CodeTooLarge",
-                $"Размер кода превышает лимит {MaxCodeSizeBytes / 1024} КБ ({codeSizeBytes} байт).");
-        }
-
-        if (!player.SubmitLock.Wait(0))
-            return Reject("SubmissionInProgress", "Предыдущая отправка ещё проверяется. Дождитесь результата.");
-
+    private async Task<SubmissionResultDto> Check(string code, bool samples)
+    {
+        var (room, player) = roomManager.GetByConnectionId(Context.ConnectionId);
+        if (room == null || player == null) return Reject("NotInRoom", "Вы не в комнате.");
+        if (string.IsNullOrWhiteSpace(code)) return Reject("EmptyCode", "Введите код.");
+        if (Encoding.UTF8.GetByteCount(code) > MaxCodeSizeBytes) return Reject("CodeTooLarge", "Лимит кода 10 КБ.");
+        if (!player.SubmitLock.Wait(0)) return Reject("SubmissionInProgress", "Проверка уже идёт.");
         try
         {
-            if (!room.Players.ContainsKey(connectionId))
-                return Reject("NotInRoom", "Вы не находитесь в комнате.");
-
-            if (IsTimeExpired())
-                return Reject("TimeExpired", "Время матча вышло.");
-
-            if (player.IsFinished)
-                return Reject("AlreadyFinished", "Вы уже прошли все уровни.");
-
-            var now = DateTime.UtcNow;
-            var elapsed = now - player.LastSubmitTime;
-            if (elapsed < SubmitCooldown)
+            var state = matchTimerService.GetOrCreateState(room.RoomId, room.Settings);
+            bool expired() => state.IsExpired || state.IsRunning && state.GetRemainingSeconds(DateTimeOffset.UtcNow) == 0;
+            int number, index, id;
+            lock (room)
             {
-                var remainingSeconds = Math.Max(0.1, (SubmitCooldown - elapsed).TotalSeconds);
-                return Reject(
-                    "Cooldown",
-                    $"Подождите {remainingSeconds:F1} сек. перед следующей отправкой.");
+                if (expired()) return Reject("TimeExpired", "Время матча вышло.");
+                if (!state.IsRunning && room.LevelIds.Length > 0)
+                    return Reject("Waiting", "Дождитесь начала матча.");
+                if (player.IsFinished || player.Spectating) return Reject("AlreadyFinished", "Ожидайте следующего раунда.");
+                if (!samples && DateTime.UtcNow - player.LastSubmitTime < SubmitCooldown)
+                    return Reject("Cooldown", "Между отправками должно пройти 2 секунды.");
+                number = room.Game.Number;
+                index = player.CurrentLevel;
+                id = room.LevelId(index);
+                if (!samples) player.LastSubmitTime = DateTime.UtcNow;
             }
 
-            var levelConfig = levelLoader.GetLevelConfig(player.CurrentLevel);
-            if (levelConfig is null)
-            {
-                logger.LogError(
-                    "Уровень не найден: LevelId={LevelId}, игрок {PlayerName}, комната {RoomId}.",
-                    player.CurrentLevel, player.Name, room.RoomId);
-                return Reject("LevelNotFound", $"Уровень {player.CurrentLevel} не найден.");
-            }
-
-            player.LastSubmitTime = now;
-
-            var request = new SandboxRequest(
-                PlayerCode: code,
-                MethodSignature: levelConfig.MethodSignature,
-                SampleTests: levelConfig.SampleTests
-                    .Select(t => new TestCaseDto(t.InputJson, t.ExpectedOutputJson))
-                    .ToList(),
-                HiddenTests: levelConfig.HiddenTests
-                    .Select(t => new TestCaseDto(t.InputJson, t.ExpectedOutputJson))
-                    .ToList(),
-                TimeLimitMs: levelConfig.TimeLimitMs > 0 ? levelConfig.TimeLimitMs : DefaultTimeLimitMs,
-                MemoryLimitMb: levelConfig.MemoryLimitMb > 0 ? levelConfig.MemoryLimitMb : DefaultMemoryLimitMb);
-
-            var stopwatch = Stopwatch.StartNew();
-            SandboxExecutionResult executionResult;
-            try
-            {
-                executionResult = await sandboxExecutor.ExecuteAsync(request, Context.ConnectionAborted);
-            }
-            catch (OperationCanceledException) when (Context.ConnectionAborted.IsCancellationRequested)
-            {
-                stopwatch.Stop();
-                logger.LogInformation(
-                    "Проверка отменена из-за отключения клиента: игрок {PlayerName}, комната {RoomId}, уровень {Level}, время={ElapsedMs}мс.",
-                    player.Name, room.RoomId, player.CurrentLevel, stopwatch.ElapsedMilliseconds);
-                return Reject("Cancelled", "Проверка прервана из-за отключения клиента.");
-            }
+            var level = levelLoader.GetLevelConfig(id);
+            if (level == null) return Reject("LevelNotFound", "Уровень не найден.");
+            var request = new SandboxRequest(code, level.MethodSignature, level.ToDto().SampleTests,
+                samples ? [] : level.HiddenTests.Select(t => new TestCaseDto(t.InputJson, t.ExpectedOutputJson)).ToArray(),
+                level.TimeLimitMs, level.MemoryLimitMb);
+            var clock = Stopwatch.StartNew();
+            SandboxExecutionResult result;
+            try { result = await sandboxExecutor.ExecuteAsync(request, Context.ConnectionAborted); }
+            catch (OperationCanceledException) { return Reject("Cancelled", "Проверка прервана."); }
             catch (Exception ex)
             {
-                stopwatch.Stop();
-                logger.LogError(
-                    ex,
-                    "Ошибка при вызове ISandboxExecutor для игрока {PlayerName} (комната {RoomId}, уровень {Level}, время={ElapsedMs}мс).",
-                    player.Name, room.RoomId, player.CurrentLevel, stopwatch.ElapsedMilliseconds);
-                return Reject("InternalError", "Внутренняя ошибка сервера при проверке решения.");
+                logger.LogError(ex, "Ошибка проверки уровня {Id}", id);
+                return Reject("InternalError", "Ошибка сервера проверки.");
             }
-            stopwatch.Stop();
+            clock.Stop();
+            if (result.Success && result.Outcomes.Count == 0) return Reject("LevelNotConfigured", "Нет тестов.");
 
-            if (executionResult.Status == "SecurityViolation")
+            LevelDto? next = null;
+            if (!samples && result.Status is not ("WorkerNotFound" or "WorkerCrash" or "ProtocolError" or "WorkerError" or "DockerUnavailable"))
             {
-                logger.LogWarning(
-                    "Нарушение безопасности (SecurityViolation): игрок {PlayerName}, комната {RoomId}, уровень {Level}, размер={CodeSizeBytes} байт, время={ElapsedMs}мс, причина={Message}",
-                    player.Name, room.RoomId, player.CurrentLevel, codeSizeBytes, stopwatch.ElapsedMilliseconds, executionResult.Message);
-            }
-            else
-            {
-                logger.LogInformation(
-                    "Проверка завершена: игрок {PlayerName}, комната {RoomId}, уровень {Level}, статус={Status}, успех={Success}, размер={CodeSizeBytes} байт, время={ElapsedMs}мс.",
-                    player.Name, room.RoomId, player.CurrentLevel, executionResult.Status, executionResult.Success, codeSizeBytes, stopwatch.ElapsedMilliseconds);
-            }
-
-            try
-            {
-                var playerId = await matchHistory.GetOrCreatePlayerAsync(player.Name, CancellationToken.None);
-                await matchHistory.SaveSubmissionAsync(
-                    playerId,
-                    room.RoomId,
-                    player.CurrentLevel,
-                    code,
-                    executionResult.Status,
-                    stopwatch.ElapsedMilliseconds,
-                    room.CurrentMatchId,
-                    CancellationToken.None);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Не удалось сохранить отправку в SQLite.");
-            }
-
-            if (executionResult.Success && executionResult.Outcomes.Count == 0)
-            {
-                executionResult = new SandboxExecutionResult(
-                    Success: false,
-                    Status: "LevelNotConfigured",
-                    Message: "Код прошёл проверку и скомпилировался, но для уровня ещё не подключены тесты.",
-                    Outcomes: []);
-            }
-
-            var isInfrastructureError = executionResult.Status is
-                "WorkerNotFound" or "WorkerCrash" or "ProtocolError" or "WorkerError";
-            var isLevelNotConfigured = executionResult.Status == "LevelNotConfigured";
-            var stillInRoom = room.Players.ContainsKey(connectionId);
-            var totalLevels = GetEffectiveTotalLevels(room);
-            LevelDto? nextLevel = null;
-
-            if (!isInfrastructureError && !isLevelNotConfigured && stillInRoom)
-            {
-                player.Attempts++;
-                ApplySubmissionOutcome(room, timerState, player, executionResult.Success, executionResult.Status);
-
-                if (executionResult.Success)
+                bool finish, announce;
+                lock (room)
                 {
-                    var solvedLevel = player.CurrentLevel;
-
-                    if (solvedLevel >= totalLevels)
-                    {
-                        player.IsFinished = true;
-
-                        try
-                        {
-                            await matchTimerService.SaveFinishedMatchAsync(
-                                room,
-                                timerState,
-                                totalLevels,
-                                matchHistory,
-                                CancellationToken.None);
-                        }
-                        catch (Exception ex)
-                        {
-                            logger.LogWarning(ex, "Не удалось сохранить матч в SQLite.");
-                        }
-
-                        logger.LogInformation(
-                            "Игрок прошёл все уровни: {PlayerName}, комната {RoomId}, попыток={Attempts}.",
-                            player.Name, room.RoomId, player.Attempts);
-                    }
-                    else
-                    {
-                        player.CurrentLevel++;
-                        nextLevel = levelLoader.GetLevelDto(player.CurrentLevel);
-                    }
-
-                    if (!Context.ConnectionAborted.IsCancellationRequested)
-                    {
-                        try
-                        {
-                            await Clients.Group(room.RoomId).PlayerSolvedLevel(player.Name, solvedLevel);
-                        }
-                        catch (Exception ex)
-                        {
-                            logger.LogWarning(ex, "Не удалось разослать PlayerSolvedLevel для комнаты {RoomId}.", room.RoomId);
-                        }
-                    }
+                    if (expired() || player.Spectating || player.CurrentLevel != index ||
+                        room.Game.Number != number || !room.Players.ContainsKey(Context.ConnectionId))
+                        return Reject("RoundEnded", "Раунд уже завершён.");
+                    room.Game.Record(room, state, player, id, code, result.Success, result.Status, DateTimeOffset.UtcNow);
+                    finish = room.Game.Finished;
+                    if (finish) room.Saving = true;
+                    announce = result.Success && !state.IsFrozen(DateTimeOffset.UtcNow);
+                    if (player.CurrentLevel != index) next = levelLoader.GetLevelDto(room.LevelId(player.CurrentLevel));
                 }
-
-                if (!Context.ConnectionAborted.IsCancellationRequested)
+                try
                 {
-                    try
-                    {
-                        await BroadcastRoomState(room);
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogWarning(ex, "Не удалось разослать RoomStateUpdated для комнаты {RoomId}.", room.RoomId);
-                    }
+                    var playerId = await matchHistory.GetOrCreatePlayerAsync(player.Name);
+                    await matchHistory.SaveSubmissionAsync(playerId, room.RoomId, id, code, result.Status,
+                        clock.ElapsedMilliseconds, room.CurrentMatchId);
                 }
+                catch (Exception ex) { logger.LogError(ex, "Ошибка записи отправки"); }
+                if (finish) await Save(room, state);
+                if (announce) await Clients.Group(room.RoomId).PlayerSolvedLevel(player.Name, id);
+                await BroadcastRoomState(room);
             }
-
-            return new SubmissionResultDto(
-                Success: executionResult.Success,
-                Status: executionResult.Status,
-                Message: executionResult.Message,
-                Outcomes: SanitizeOutcomes(executionResult.Outcomes),
-                NextLevel: nextLevel,
-                GameCompleted: player.IsFinished);
+            return new(result.Success, result.Status, result.Message, SanitizeOutcomes(result.Outcomes),
+                next, !samples && (player.IsFinished || room.Game.Finished));
         }
-        finally
-        {
-            player.SubmitLock.Release();
-        }
+        finally { player.SubmitLock.Release(); }
     }
 
-    private int GetEffectiveTotalLevels(Room room)
+    private async Task Save(Room room, RoomMatchState state)
     {
-        if (levelLoader.TotalLevels <= 0)
-            return room.Settings.LevelCount > 0 ? room.Settings.LevelCount : 5;
-
-        return room.Settings.LevelCount > 0
-            ? Math.Min(levelLoader.TotalLevels, room.Settings.LevelCount)
-            : levelLoader.TotalLevels;
-    }
-
-    private static RoomSettingsDto NormalizeSettings(RoomSettingsDto? settings)
-    {
-        var s = settings ?? new RoomSettingsDto();
-        var levelCount = Math.Clamp(s.LevelCount, 1, 18);
-        var duration = s.DurationSec > 0
-            ? s.DurationSec
-            : s.Mode switch
-            {
-                GameMode.Blitz => 180,
-                GameMode.Sprint => 900,
-                _ => 1800
-            };
-
-        return s with { LevelCount = levelCount, DurationSec = duration };
-    }
-
-    private static void ApplySubmissionOutcome(
-        Room room,
-        RoomMatchState state,
-        Player player,
-        bool isAccepted,
-        string status)
-    {
-        var now = DateTimeOffset.UtcNow;
-
-        if (isAccepted)
-        {
-            player.SolvedCount++;
-            player.Score += state.Settings.Mode == GameMode.Blitz
-                ? BlitzAcceptedScore
-                : StandardAcceptedScore;
-
-            if (state.IsFrozen(now))
-            {
-                state.IsBoardFrozen = true;
-                room.IsBoardFrozen = true;
-            }
-
-            return;
-        }
-
-        if (string.Equals(status, "CompilationError", StringComparison.Ordinal))
-            return;
-
-        player.WrongAttempts++;
-
-        if (state.Settings.Mode == GameMode.Blitz)
-        {
-            player.Score = Math.Max(0, player.Score - BlitzWrongAttemptScorePenalty);
-        }
-        else
-        {
-            player.PenaltySeconds += DefaultWrongAttemptPenaltySeconds;
-        }
+        try { await matchTimerService.SaveFinishedMatchAsync(room, state, room.Settings.LevelCount, matchHistory); }
+        catch (Exception ex) { logger.LogError(ex, "Не удалось сохранить матч {Room}", room.RoomId); }
+        finally { room.Saving = false; }
     }
 
     private async Task BroadcastRoomState(Room room)
     {
-        var now = DateTimeOffset.UtcNow;
         var state = matchTimerService.GetOrCreateState(room.RoomId, room.Settings);
-        var totalLevels = GetEffectiveTotalLevels(room);
-
-        await Clients.Group(room.RoomId).RoomStateUpdated(room.ToDto(totalLevels));
-        await Clients.Group(room.RoomId).RoomStateV4Updated(room.ToV4Dto(totalLevels, now) with
-        {
-            Timer = state.ToTimerDto(now)
-        });
+        var now = DateTimeOffset.UtcNow;
+        RoomStateV4Dto snapshot;
+        lock (room) snapshot = room.ToV4Dto(room.Settings.LevelCount, now) with { Timer = state.ToTimerDto(now) };
+        var group = Clients.Group(room.RoomId);
+        await group.RoomStateUpdated(new(room.RoomId, snapshot.TotalLevels, snapshot.Players));
+        await group.RoomStateV4Updated(snapshot);
     }
 
     private static IReadOnlyList<TestOutcomeDto> SanitizeOutcomes(IReadOnlyList<TestOutcomeDto> outcomes)

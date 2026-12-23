@@ -1,152 +1,723 @@
 [
-    {
-        "LevelId": 1,
-        "Title": "Сумма двух чисел",
-        "Description": "Верните сумму двух целых чисел a и b.",
-        "MethodSignature": "public int Solve(int a, int b)",
-        "StarterCode": "public class Solution\n{\n    public int Solve(int a, int b)\n    {\n        // Напишите ваш код здесь\n        return 0;\n    }\n}",
-        "SampleTests": [
-            {
-                "InputJson": "[2,3]",
-                "ExpectedOutputJson": "5"
-            },
-            {
-                "InputJson": "[-10,15]",
-                "ExpectedOutputJson": "5"
-            }
-        ],
-        "HiddenTests": [
-            {
-                "InputJson": "[0,0]",
-                "ExpectedOutputJson": "0"
-            },
-            {
-                "InputJson": "[1000000,2000000]",
-                "ExpectedOutputJson": "3000000"
-            }
-        ],
-        "TargetAlgorithm": "public class Solution { public int Solve(int a, int b) { return a + b; } }",
-        "TimeLimitMs": 3000,
-        "MemoryLimitMb": 128
-    },
-    {
-        "LevelId": 2,
-        "Title": "Максимум массива",
-        "Description": "Верните максимальный элемент массива целых чисел.",
-        "MethodSignature": "public int Solve(int[] numbers)",
-        "StarterCode": "public class Solution\n{\n    public int Solve(int[] numbers)\n    {\n        // Напишите ваш код здесь\n        return 0;\n    }\n}",
-        "SampleTests": [
-            {
-                "InputJson": "[[1,3,2]]",
-                "ExpectedOutputJson": "3"
-            },
-            {
-                "InputJson": "[[5]]",
-                "ExpectedOutputJson": "5"
-            }
-        ],
-        "HiddenTests": [
-            {
-                "InputJson": "[[-5,-2,-8]]",
-                "ExpectedOutputJson": "-2"
-            },
-            {
-                "InputJson": "[[10,20,30,40]]",
-                "ExpectedOutputJson": "40"
-            }
-        ],
-        "TargetAlgorithm": "public class Solution { public int Solve(int[] numbers) { return numbers.Max(); } }",
-        "TimeLimitMs": 3000,
-        "MemoryLimitMb": 128
-    },
-    {
-        "LevelId": 3,
-        "Title": "Палиндром",
-        "Description": "Верните true, если строка является палиндромом, иначе false.",
-        "MethodSignature": "public bool Solve(string s)",
-        "StarterCode": "public class Solution\n{\n    public bool Solve(string s)\n    {\n        // Напишите ваш код здесь\n        return false;\n    }\n}",
-        "SampleTests": [
-            {
-                "InputJson": "[\"level\"]",
-                "ExpectedOutputJson": "true"
-            },
-            {
-                "InputJson": "[\"hello\"]",
-                "ExpectedOutputJson": "false"
-            }
-        ],
-        "HiddenTests": [
-            {
-                "InputJson": "[\"\"]",
-                "ExpectedOutputJson": "true"
-            },
-            {
-                "InputJson": "[\"abba\"]",
-                "ExpectedOutputJson": "true"
-            }
-        ],
-        "TargetAlgorithm": "public class Solution { public bool Solve(string s) { for (int i = 0; i < s.Length / 2; i++) if (s[i] != s[s.Length - 1 - i]) return false; return true; } }",
-        "TimeLimitMs": 3000,
-        "MemoryLimitMb": 128
-    },
-    {
-        "LevelId": 4,
-        "Title": "Числа Фибоначчи",
-        "Description": "Верните n-е число Фибоначчи (F(0)=0, F(1)=1).",
-        "MethodSignature": "public int Solve(int n)",
-        "StarterCode": "public class Solution\n{\n    public int Solve(int n)\n    {\n        // Напишите ваш код здесь\n        return 0;\n    }\n}",
-        "SampleTests": [
-            {
-                "InputJson": "[0]",
-                "ExpectedOutputJson": "0"
-            },
-            {
-                "InputJson": "[5]",
-                "ExpectedOutputJson": "5"
-            }
-        ],
-        "HiddenTests": [
-            {
-                "InputJson": "[10]",
-                "ExpectedOutputJson": "55"
-            },
-            {
-                "InputJson": "[15]",
-                "ExpectedOutputJson": "610"
-            }
-        ],
-        "TargetAlgorithm": "public class Solution { public int Solve(int n) { if (n <= 1) return n; int a = 0, b = 1; for (int i = 2; i <= n; i++) { int c = a + b; a = b; b = c; } return b; } }",
-        "TimeLimitMs": 3000,
-        "MemoryLimitMb": 128
-    },
-    {
-        "LevelId": 5,
-        "Title": "Подсчёт гласных",
-        "Description": "Верните количество гласных букв (a, e, i, o, u) в строке без учёта регистра.",
-        "MethodSignature": "public int Solve(string text)",
-        "StarterCode": "public class Solution\n{\n    public int Solve(string text)\n    {\n        // Напишите ваш код здесь\n        return 0;\n    }\n}",
-        "SampleTests": [
-            {
-                "InputJson": "[\"hello\"]",
-                "ExpectedOutputJson": "2"
-            },
-            {
-                "InputJson": "[\"AEIOU\"]",
-                "ExpectedOutputJson": "5"
-            }
-        ],
-        "HiddenTests": [
-            {
-                "InputJson": "[\"\"]",
-                "ExpectedOutputJson": "0"
-            },
-            {
-                "InputJson": "[\"CodeBreaker\"]",
-                "ExpectedOutputJson": "5"
-            }
-        ],
-        "TargetAlgorithm": "public class Solution { public int Solve(string text) { return text.ToLower().Count(c => \"aeiou\".Contains(c)); } }",
-        "TimeLimitMs": 3000,
-        "MemoryLimitMb": 128
-    }
+  {
+    "LevelId": 1,
+    "Title": "Палиндром",
+    "Difficulty": "Easy",
+    "Category": "Строки",
+    "Tags": [
+      "Строки",
+      "сравнение"
+    ],
+    "Description": "Игнорируя пробелы и регистр, определите, читается ли строка одинаково в обе стороны.",
+    "MethodSignature": "public bool Solve(string s)",
+    "StarterCode": "public class Solution\n{\n    public bool Solve(string s)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[\"А роза упала на лапу Азора\"]",
+        "ExpectedOutputJson": "true"
+      },
+      {
+        "InputJson": "[\"code\"]",
+        "ExpectedOutputJson": "false"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[\"\"]",
+        "ExpectedOutputJson": "true"
+      },
+      {
+        "InputJson": "[\"Aa\"]",
+        "ExpectedOutputJson": "true"
+      },
+      {
+        "InputJson": "[\"ab ca\"]",
+        "ExpectedOutputJson": "false"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public bool Solve(string s)\n    {\n        var a=s.Replace(\" \",\"\").ToUpperInvariant(); return a.SequenceEqual(a.Reverse());\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 2,
+    "Title": "FizzBuzz",
+    "Difficulty": "Easy",
+    "Category": "Циклы",
+    "Tags": [
+      "Циклы",
+      "условия"
+    ],
+    "Description": "Верните числа от 1 до n как строки. Вместо кратных 3 пишите Fizz, кратных 5 — Buzz, кратных обоим — FizzBuzz.",
+    "MethodSignature": "public string[] Solve(int n)",
+    "StarterCode": "public class Solution\n{\n    public string[] Solve(int n)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[3]",
+        "ExpectedOutputJson": "[\"1\",\"2\",\"Fizz\"]"
+      },
+      {
+        "InputJson": "[5]",
+        "ExpectedOutputJson": "[\"1\",\"2\",\"Fizz\",\"4\",\"Buzz\"]"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[0]",
+        "ExpectedOutputJson": "[]"
+      },
+      {
+        "InputJson": "[1]",
+        "ExpectedOutputJson": "[\"1\"]"
+      },
+      {
+        "InputJson": "[15]",
+        "ExpectedOutputJson": "[\"1\",\"2\",\"Fizz\",\"4\",\"Buzz\",\"Fizz\",\"7\",\"8\",\"Fizz\",\"Buzz\",\"11\",\"Fizz\",\"13\",\"14\",\"FizzBuzz\"]"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public string[] Solve(int n)\n    {\n        return Enumerable.Range(1,n).Select(i=>i%15==0?\"FizzBuzz\":i%3==0?\"Fizz\":i%5==0?\"Buzz\":i.ToString()).ToArray();\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 3,
+    "Title": "Анаграммы",
+    "Difficulty": "Easy",
+    "Category": "Строки",
+    "Tags": [
+      "Строки",
+      "частоты"
+    ],
+    "Description": "Можно ли переставить символы a и получить b? Учитывайте регистр и повторы.",
+    "MethodSignature": "public bool Solve(string a, string b)",
+    "StarterCode": "public class Solution\n{\n    public bool Solve(string a, string b)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[\"кот\",\"ток\"]",
+        "ExpectedOutputJson": "true"
+      },
+      {
+        "InputJson": "[\"a\",\"b\"]",
+        "ExpectedOutputJson": "false"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[\"\",\"\"]",
+        "ExpectedOutputJson": "true"
+      },
+      {
+        "InputJson": "[\"aa\",\"a\"]",
+        "ExpectedOutputJson": "false"
+      },
+      {
+        "InputJson": "[\"A\",\"a\"]",
+        "ExpectedOutputJson": "false"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public bool Solve(string a, string b)\n    {\n        return a.OrderBy(c=>c).SequenceEqual(b.OrderBy(c=>c));\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 4,
+    "Title": "Сумма цифр",
+    "Difficulty": "Easy",
+    "Category": "Арифметика",
+    "Tags": [
+      "Арифметика",
+      "цифры"
+    ],
+    "Description": "Верните сумму десятичных цифр числа без учёта знака.",
+    "MethodSignature": "public int Solve(int n)",
+    "StarterCode": "public class Solution\n{\n    public int Solve(int n)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[12]",
+        "ExpectedOutputJson": "3"
+      },
+      {
+        "InputJson": "[-405]",
+        "ExpectedOutputJson": "9"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[0]",
+        "ExpectedOutputJson": "0"
+      },
+      {
+        "InputJson": "[-2147483648]",
+        "ExpectedOutputJson": "47"
+      },
+      {
+        "InputJson": "[10000]",
+        "ExpectedOutputJson": "1"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public int Solve(int n)\n    {\n        long v=Math.Abs((long)n); int sum=0; while(v>0){sum+=(int)(v%10);v/=10;} return sum;\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 5,
+    "Title": "Разворот строки",
+    "Difficulty": "Easy",
+    "Category": "Строки",
+    "Tags": [
+      "Строки",
+      "Unicode"
+    ],
+    "Description": "Разверните строку по кодовым точкам Unicode. Сохраняйте пары суррогатов.",
+    "MethodSignature": "public string Solve(string s)",
+    "StarterCode": "public class Solution\n{\n    public string Solve(string s)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[\"abc\"]",
+        "ExpectedOutputJson": "\"cba\""
+      },
+      {
+        "InputJson": "[\"Привет\"]",
+        "ExpectedOutputJson": "\"тевирП\""
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[\"\"]",
+        "ExpectedOutputJson": "\"\""
+      },
+      {
+        "InputJson": "[\"a🚀b\"]",
+        "ExpectedOutputJson": "\"b🚀a\""
+      },
+      {
+        "InputJson": "[\"a b\"]",
+        "ExpectedOutputJson": "\"b a\""
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public string Solve(string s)\n    {\n        var parts=new List<string>(); for(int i=0;i<s.Length;){int len=char.IsSurrogatePair(s,i)?2:1;parts.Add(s.Substring(i,len));i+=len;} parts.Reverse();return string.Concat(parts);\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 6,
+    "Title": "Второй максимум",
+    "Difficulty": "Easy",
+    "Category": "Массивы",
+    "Tags": [
+      "Массивы",
+      "поиск"
+    ],
+    "Description": "Верните второе по величине уникальное число или null, если его нет.",
+    "MethodSignature": "public int? Solve(int[] a)",
+    "StarterCode": "public class Solution\n{\n    public int? Solve(int[] a)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[[1,3,3,2]]",
+        "ExpectedOutputJson": "2"
+      },
+      {
+        "InputJson": "[[5]]",
+        "ExpectedOutputJson": "null"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[[]]",
+        "ExpectedOutputJson": "null"
+      },
+      {
+        "InputJson": "[[-3,-1,-2]]",
+        "ExpectedOutputJson": "-2"
+      },
+      {
+        "InputJson": "[[1,1]]",
+        "ExpectedOutputJson": "null"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public int? Solve(int[] a)\n    {\n        return a.Distinct().OrderByDescending(x=>x).Skip(1).Select(x=>(int?)x).FirstOrDefault();\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 7,
+    "Title": "Two Sum",
+    "Difficulty": "Medium",
+    "Category": "Массивы",
+    "Tags": [
+      "Массивы",
+      "словарь"
+    ],
+    "Description": "Верните два индекса с нуля с суммой элементов target. Минимизируйте сначала правый индекс, затем левый. Если пары нет, верните [].",
+    "MethodSignature": "public int[] Solve(int[] a, int target)",
+    "StarterCode": "public class Solution\n{\n    public int[] Solve(int[] a, int target)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[[2,7,11],9]",
+        "ExpectedOutputJson": "[0,1]"
+      },
+      {
+        "InputJson": "[[1,2],5]",
+        "ExpectedOutputJson": "[]"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[[3,3],6]",
+        "ExpectedOutputJson": "[0,1]"
+      },
+      {
+        "InputJson": "[[],0]",
+        "ExpectedOutputJson": "[]"
+      },
+      {
+        "InputJson": "[[-1,4,0,1],0]",
+        "ExpectedOutputJson": "[0,3]"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public int[] Solve(int[] a, int target)\n    {\n        var d=new Dictionary<long,int>(); for(int i=0;i<a.Length;i++){if(d.TryGetValue((long)target-a[i],out int j))return new[]{j,i};d.TryAdd(a[i],i);}return new int[0];\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 8,
+    "Title": "Скобочная последовательность",
+    "Difficulty": "Medium",
+    "Category": "Стек",
+    "Tags": [
+      "Стек",
+      "строки"
+    ],
+    "Description": "Проверьте баланс и вложенность скобок (), [] и {}. Других символов нет.",
+    "MethodSignature": "public bool Solve(string s)",
+    "StarterCode": "public class Solution\n{\n    public bool Solve(string s)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[\"([])\"]",
+        "ExpectedOutputJson": "true"
+      },
+      {
+        "InputJson": "[\"([)]\"]",
+        "ExpectedOutputJson": "false"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[\"\"]",
+        "ExpectedOutputJson": "true"
+      },
+      {
+        "InputJson": "[\"]\"]",
+        "ExpectedOutputJson": "false"
+      },
+      {
+        "InputJson": "[\"{{}\"]",
+        "ExpectedOutputJson": "false"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public bool Solve(string s)\n    {\n        var stack=new Stack<int>(); foreach(char c in s){int i=\"([{\".IndexOf(c); if(i>=0)stack.Push(i);else if(stack.Count==0||stack.Pop()!=\")]}\".IndexOf(c))return false;}return stack.Count==0;\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 9,
+    "Title": "Слияние интервалов",
+    "Difficulty": "Medium",
+    "Category": "Сортировка",
+    "Tags": [
+      "Сортировка",
+      "интервалы"
+    ],
+    "Description": "Объедините пересекающиеся закрытые отрезки [начало, конец]. Верните их по возрастанию начала.",
+    "MethodSignature": "public int[][] Solve(int[][] intervals)",
+    "StarterCode": "public class Solution\n{\n    public int[][] Solve(int[][] intervals)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[[[1,3],[2,4]]]",
+        "ExpectedOutputJson": "[[1,4]]"
+      },
+      {
+        "InputJson": "[[[5,6],[1,2]]]",
+        "ExpectedOutputJson": "[[1,2],[5,6]]"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[[]]",
+        "ExpectedOutputJson": "[]"
+      },
+      {
+        "InputJson": "[[[0,2],[2,5]]]",
+        "ExpectedOutputJson": "[[0,5]]"
+      },
+      {
+        "InputJson": "[[[-1,8],[1,3]]]",
+        "ExpectedOutputJson": "[[-1,8]]"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public int[][] Solve(int[][] intervals)\n    {\n        var r=new List<int[]>();foreach(var p in intervals.OrderBy(x=>x[0])){if(r.Count==0||r.Last()[1]<p[0])r.Add(p);else r.Last()[1]=Math.Max(r.Last()[1],p[1]);}return r.ToArray();\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 10,
+    "Title": "Бинарный поиск",
+    "Difficulty": "Medium",
+    "Category": "Поиск",
+    "Tags": [
+      "Поиск",
+      "массивы"
+    ],
+    "Description": "За O(log n) найдите индекс target с нуля в строго возрастающем массиве. При отсутствии верните -1.",
+    "MethodSignature": "public int Solve(int[] a, int target)",
+    "StarterCode": "public class Solution\n{\n    public int Solve(int[] a, int target)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[[1,4,9],4]",
+        "ExpectedOutputJson": "1"
+      },
+      {
+        "InputJson": "[[1,4],3]",
+        "ExpectedOutputJson": "-1"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[[],0]",
+        "ExpectedOutputJson": "-1"
+      },
+      {
+        "InputJson": "[[-7,1],-7]",
+        "ExpectedOutputJson": "0"
+      },
+      {
+        "InputJson": "[[0,2,3],3]",
+        "ExpectedOutputJson": "2"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public int Solve(int[] a, int target)\n    {\n        int i=Array.BinarySearch(a,target);return i<0?-1:i;\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 11,
+    "Title": "Сжатие строки (RLE)",
+    "Difficulty": "Medium",
+    "Category": "Строки",
+    "Tags": [
+      "Строки",
+      "серии"
+    ],
+    "Description": "Замените каждую серию одинаковых латинских букв буквой и длиной серии, включая единичные серии.",
+    "MethodSignature": "public string Solve(string s)",
+    "StarterCode": "public class Solution\n{\n    public string Solve(string s)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[\"aaabbc\"]",
+        "ExpectedOutputJson": "\"a3b2c1\""
+      },
+      {
+        "InputJson": "[\"ab\"]",
+        "ExpectedOutputJson": "\"a1b1\""
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[\"\"]",
+        "ExpectedOutputJson": "\"\""
+      },
+      {
+        "InputJson": "[\"aaAA\"]",
+        "ExpectedOutputJson": "\"a2A2\""
+      },
+      {
+        "InputJson": "[\"xxxxxxxxxx\"]",
+        "ExpectedOutputJson": "\"x10\""
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public string Solve(string s)\n    {\n        var r=new List<string>();for(int i=0;i<s.Length;){int j=i+1;while(j<s.Length&&s[j]==s[i])j++;r.Add(s[i].ToString()+(j-i));i=j;}return string.Concat(r);\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 12,
+    "Title": "Подмассив с суммой K",
+    "Difficulty": "Medium",
+    "Category": "Массивы",
+    "Tags": [
+      "Массивы",
+      "префиксы"
+    ],
+    "Description": "Посчитайте непустые непрерывные подмассивы с суммой k.",
+    "MethodSignature": "public long Solve(int[] a, int k)",
+    "StarterCode": "public class Solution\n{\n    public long Solve(int[] a, int k)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[[1,1,1],2]",
+        "ExpectedOutputJson": "2"
+      },
+      {
+        "InputJson": "[[1,2,3],3]",
+        "ExpectedOutputJson": "2"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[[],0]",
+        "ExpectedOutputJson": "0"
+      },
+      {
+        "InputJson": "[[0,0,0],0]",
+        "ExpectedOutputJson": "6"
+      },
+      {
+        "InputJson": "[[1,-1,1],1]",
+        "ExpectedOutputJson": "3"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public long Solve(int[] a, int k)\n    {\n        var d=new Dictionary<long,long>{{0,1}};long sum=0,r=0;foreach(int x in a){sum+=x;d.TryGetValue(sum-k,out long n);r+=n;d.TryGetValue(sum,out long m);d[sum]=m+1;}return r;\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 13,
+    "Title": "LRU-кэш",
+    "Difficulty": "Hard",
+    "Category": "Структуры",
+    "Tags": [
+      "Структуры",
+      "LRU",
+      "словарь"
+    ],
+    "Description": "[ключ, значение] записывает, [ключ] читает. Верните результаты чтения, при промахе -1. Доступ и запись обновляют давность. При переполнении вытесните самый давний ключ. O(1) на операцию.",
+    "MethodSignature": "public int[] Solve(int capacity, int[][] ops)",
+    "StarterCode": "public class Solution\n{\n    public int[] Solve(int capacity, int[][] ops)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[1,[[1,5],[1],[2,4],[1]]]",
+        "ExpectedOutputJson": "[5,-1]"
+      },
+      {
+        "InputJson": "[2,[[3]]]",
+        "ExpectedOutputJson": "[-1]"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[0,[[1,2],[1]]]",
+        "ExpectedOutputJson": "[-1]"
+      },
+      {
+        "InputJson": "[2,[[1,2],[2,3],[1],[3,4],[2],[3]]]",
+        "ExpectedOutputJson": "[2,-1,4]"
+      },
+      {
+        "InputJson": "[1,[[1,2],[1,3],[1]]]",
+        "ExpectedOutputJson": "[3]"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public int[] Solve(int capacity, int[][] ops)\n    {\n        var q=new LinkedList<int>();var d=new Dictionary<int,LinkedListNode<int>>();var values=new Dictionary<int,int>();var result=new List<int>();foreach(var op in ops){int k=op[0];if(d.TryGetValue(k,out var node))q.Remove(node);else if(op.Length==1){result.Add(-1);continue;}if(op.Length==1)result.Add(values[k]);else values[k]=op[1];d[k]=q.AddFirst(k);if(q.Count>capacity){int first=q.Last.Value;values.Remove(first);d.Remove(first);q.RemoveLast();}}return result.ToArray();\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 14,
+    "Title": "Максимум в скользящем окне",
+    "Difficulty": "Hard",
+    "Category": "Массивы",
+    "Tags": [
+      "Массивы",
+      "дек"
+    ],
+    "Description": "Для каждого окна длины k верните максимум за O(n) суммарно. Если k вне 1…n, верните [].",
+    "MethodSignature": "public int[] Solve(int[] a, int k)",
+    "StarterCode": "public class Solution\n{\n    public int[] Solve(int[] a, int k)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[[1,3,-1,5],2]",
+        "ExpectedOutputJson": "[3,3,5]"
+      },
+      {
+        "InputJson": "[[4,2],1]",
+        "ExpectedOutputJson": "[4,2]"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[[],1]",
+        "ExpectedOutputJson": "[]"
+      },
+      {
+        "InputJson": "[[-1,-1,-3],3]",
+        "ExpectedOutputJson": "[-1]"
+      },
+      {
+        "InputJson": "[[2,1],3]",
+        "ExpectedOutputJson": "[]"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public int[] Solve(int[] a, int k)\n    {\n        var r=new List<int>();var q=new LinkedList<int>();if(k<=0)return r.ToArray();for(int i=0;i<a.Length;i++){while(q.Count>0&&q.First.Value<=i-k)q.RemoveFirst();while(q.Count>0&&a[q.Last.Value]<=a[i])q.RemoveLast();q.AddLast(i);if(i+1>=k)r.Add(a[q.First.Value]);}return r.ToArray();\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 15,
+    "Title": "Лабиринт",
+    "Difficulty": "Hard",
+    "Category": "Графы",
+    "Tags": [
+      "Графы",
+      "BFS"
+    ],
+    "Description": "Прямоугольная сетка содержит старт S, выход E, стены # и проходы . Найдите минимум шагов по четырём направлениям или -1, если пути нет.",
+    "MethodSignature": "public int Solve(string[] grid)",
+    "StarterCode": "public class Solution\n{\n    public int Solve(string[] grid)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[[\"S.E\"]]",
+        "ExpectedOutputJson": "2"
+      },
+      {
+        "InputJson": "[[\"S#E\"]]",
+        "ExpectedOutputJson": "-1"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[[\"ES\"]]",
+        "ExpectedOutputJson": "1"
+      },
+      {
+        "InputJson": "[[\"S#E\",\"...\"]]",
+        "ExpectedOutputJson": "4"
+      },
+      {
+        "InputJson": "[[\"..E\",\".#.\",\"S..\"]]",
+        "ExpectedOutputJson": "4"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public int Solve(string[] grid)\n    {\n        int n=grid.Length,m=grid[0].Length;var seen=new bool[n,m];var q=new Queue<int[]>();for(int i=0;i<n;i++)for(int j=0;j<m;j++)if(grid[i][j]=='S')q.Enqueue(new[]{i,j,0});int[] d={1,0,-1,0,1};while(q.Count>0){var p=q.Dequeue();int x=p[0],y=p[1];if(x<0||x>=n||y<0||y>=m||seen[x,y]||grid[x][y]=='#')continue;if(grid[x][y]=='E')return p[2];seen[x,y]=true;for(int i=0;i<4;i++)q.Enqueue(new[]{x+d[i],y+d[i+1],p[2]+1});}return -1;\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 16,
+    "Title": "Рюкзак 0/1",
+    "Difficulty": "Hard",
+    "Category": "Динамика",
+    "Tags": [
+      "Динамика",
+      "рюкзак"
+    ],
+    "Description": "Максимизируйте суммарную стоимость при весе не более capacity. Предмет i имеет положительный вес w[i], стоимость v[i] и доступен один раз.",
+    "MethodSignature": "public int Solve(int[] w, int[] v, int capacity)",
+    "StarterCode": "public class Solution\n{\n    public int Solve(int[] w, int[] v, int capacity)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[[2,3,4],[3,4,5],5]",
+        "ExpectedOutputJson": "7"
+      },
+      {
+        "InputJson": "[[2],[9],4]",
+        "ExpectedOutputJson": "9"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[[],[],3]",
+        "ExpectedOutputJson": "0"
+      },
+      {
+        "InputJson": "[[1],[5],0]",
+        "ExpectedOutputJson": "0"
+      },
+      {
+        "InputJson": "[[3,2,2],[5,4,4],4]",
+        "ExpectedOutputJson": "8"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public int Solve(int[] w, int[] v, int capacity)\n    {\n        var dp=new int[capacity+1];for(int i=0;i<w.Length;i++)for(int j=capacity;j>=w[i];j--)dp[j]=Math.Max(dp[j],dp[j-w[i]]+v[i]);return dp[capacity];\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 17,
+    "Title": "Наибольшая возрастающая подпоследовательность",
+    "Difficulty": "Hard",
+    "Category": "Динамика",
+    "Tags": [
+      "Динамика",
+      "LIS"
+    ],
+    "Description": "Найдите длину самой длинной строго возрастающей подпоследовательности. Элементы можно пропускать.",
+    "MethodSignature": "public int Solve(int[] a)",
+    "StarterCode": "public class Solution\n{\n    public int Solve(int[] a)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[[10,9,2,5,3,7,101,18]]",
+        "ExpectedOutputJson": "4"
+      },
+      {
+        "InputJson": "[[3,2,1]]",
+        "ExpectedOutputJson": "1"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[[]]",
+        "ExpectedOutputJson": "0"
+      },
+      {
+        "InputJson": "[[1,1,1]]",
+        "ExpectedOutputJson": "1"
+      },
+      {
+        "InputJson": "[[-1,0,1,2]]",
+        "ExpectedOutputJson": "4"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public int Solve(int[] a)\n    {\n        var t=new List<int>();foreach(int x in a){int i=t.BinarySearch(x);if(i<0)i=~i;if(i==t.Count)t.Add(x);else t[i]=x;}return t.Count;\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  },
+  {
+    "LevelId": 18,
+    "Title": "Топологическая сортировка",
+    "Difficulty": "Hard",
+    "Category": "Графы",
+    "Tags": [
+      "Графы",
+      "зависимости"
+    ],
+    "Description": "Задачи 0…n−1. Ребро [u,v] требует выполнить u раньше v. Верните лексикографически минимальный допустимый порядок, при цикле — [].",
+    "MethodSignature": "public int[] Solve(int n, int[][] edges)",
+    "StarterCode": "public class Solution\n{\n    public int[] Solve(int n, int[][] edges)\n    {\n        // Ваше решение\n        return default;\n    }\n}",
+    "SampleTests": [
+      {
+        "InputJson": "[3,[[1,0]]]",
+        "ExpectedOutputJson": "[1,0,2]"
+      },
+      {
+        "InputJson": "[2,[[1,0],[0,1]]]",
+        "ExpectedOutputJson": "[]"
+      }
+    ],
+    "HiddenTests": [
+      {
+        "InputJson": "[1,[[0,0]]]",
+        "ExpectedOutputJson": "[]"
+      },
+      {
+        "InputJson": "[3,[]]",
+        "ExpectedOutputJson": "[0,1,2]"
+      },
+      {
+        "InputJson": "[4,[[0,2],[1,2],[2,3]]]",
+        "ExpectedOutputJson": "[0,1,2,3]"
+      }
+    ],
+    "TargetAlgorithm": "public class Solution\n{\n    public int[] Solve(int n, int[][] edges)\n    {\n        var g=Enumerable.Range(0,n).Select(i=>new List<int>()).ToArray();var d=new int[n];foreach(var p in edges){g[p[0]].Add(p[1]);d[p[1]]++;}var q=new SortedSet<int>();for(int i=0;i<n;i++)if(d[i]==0)q.Add(i);var r=new List<int>();while(q.Count>0){int x=q.Min;q.Remove(x);r.Add(x);foreach(int y in g[x])if(--d[y]==0)q.Add(y);}return r.Count==n?r.ToArray():new int[0];\n    }\n}",
+    "TimeLimitMs": 3000,
+    "MemoryLimitMb": 128
+  }
 ]

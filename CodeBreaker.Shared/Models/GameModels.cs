@@ -19,7 +19,10 @@ public record PlayerDto(
     string Name,
     int CurrentLevel,
     int Attempts,
-    bool IsFinished
+    bool IsFinished,
+    int Score = 0, int PenaltySeconds = 0, int Solved = 0, int ElapsedSeconds = 0,
+    bool Spectating = false, DateTimeOffset? ReconnectUntil = null,
+    IReadOnlyList<TaskResultDto>? Results = null
 );
 
 public record RoomStateDto(
@@ -32,7 +35,8 @@ public record JoinRoomResponse(
     bool Success,
     string? ErrorMessage,
     RoomStateDto? RoomState,
-    LevelDto? CurrentLevel
+    LevelDto? CurrentLevel,
+    string? ResumeToken = null
 );
 
 public record TestOutcomeDto(

@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDbContext<CodeBreakerDbContext>(options =>
-    options.UseSqlite("Data Source=codebreaker.db"));
+    options.UseSqlite(builder.Configuration.GetConnectionString("Game") ?? "Data Source=codebreaker.db"));
 
 builder.Services.AddSingleton<IRoomManager, RoomManager>();
 builder.Services.AddSingleton<ILevelLoader, LevelLoader>();
@@ -34,6 +34,7 @@ using (var scope = app.Services.CreateScope())
     await levelLoader.InitializeAsync();
 }
 
+app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 app.MapHub<GameHub>("/gamehub");
 
 app.Run();

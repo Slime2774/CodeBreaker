@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using CodeBreaker.LevelValidator;
 using CodeBreaker.Sandbox;
 using CodeBreaker.Shared.Contracts;
@@ -8,8 +8,8 @@ var path = ParsePathArg(args);
 
 if (!File.Exists(path))
 {
-    Console.WriteLine($"[LevelValidator] Файл '{path}' не найден. Пропуск проверки.");
-    return 0;
+    Console.WriteLine($"[LevelValidator] Файл '{path}' не найден.");
+    return 1;
 }
 
 string json;
@@ -25,8 +25,8 @@ catch (Exception ex)
 
 if (string.IsNullOrWhiteSpace(json))
 {
-    Console.WriteLine($"[LevelValidator] Файл '{path}' пуст. Пропуск проверки.");
-    return 0;
+    Console.WriteLine($"[LevelValidator] Файл '{path}' пуст.");
+    return 1;
 }
 
 List<LevelValidatorConfig>? levels;
@@ -52,6 +52,27 @@ var seenIds = new HashSet<int>();
 
 foreach (var level in levels)
 {
+    if (level is null) { errors.Add("Пустая запись уровня."); continue; }
+    if (level.Difficulty is not ("Easy" or "Medium" or "Hard") ||
+        string.IsNullOrWhiteSpace(level.Category) || level.Tags is not { Length: > 0 } ||
+        level.Tags.Any(string.IsNullOrWhiteSpace))
+        errors.Add($"Уровень {level.LevelId}: проверьте Difficulty, Category и Tags.");
+
+    foreach (var test in (level.SampleTests ?? []).Concat(level.HiddenTests ?? []))
+    {
+        try
+        {
+            using var input = JsonDocument.Parse(test?.InputJson ?? "");
+            using var expected = JsonDocument.Parse(test?.ExpectedOutputJson ?? "");
+            if (input.RootElement.ValueKind != JsonValueKind.Array)
+                errors.Add($"Уровень {level.LevelId}: аргументы должны быть массивом.");
+        }
+        catch (JsonException)
+        {
+            errors.Add($"Уровень {level.LevelId}: некорректный JSON теста.");
+        }
+    }
+
     if (level.LevelId <= 0)
         errors.Add($"Некорректный LevelId={level.LevelId}.");
     else if (!seenIds.Add(level.LevelId))
@@ -62,12 +83,12 @@ foreach (var level in levels)
     if (string.IsNullOrWhiteSpace(level.MethodSignature)) errors.Add($"Уровень {level.LevelId}: пустой MethodSignature.");
     if (string.IsNullOrWhiteSpace(level.StarterCode)) errors.Add($"Уровень {level.LevelId}: пустой StarterCode.");
     if (string.IsNullOrWhiteSpace(level.TargetAlgorithm)) errors.Add($"Уровень {level.LevelId}: пустой TargetAlgorithm.");
-    if (level.TimeLimitMs <= 0) errors.Add($"Уровень {level.LevelId}: TimeLimitMs <= 0.");
-    if (level.MemoryLimitMb <= 0) errors.Add($"Уровень {level.LevelId}: MemoryLimitMb <= 0.");
+    if (level.TimeLimitMs is <= 0 or > 5000) errors.Add($"Уровень {level.LevelId}: TimeLimitMs вне 1–5000.");
+    if (level.MemoryLimitMb is <= 0 or > 128) errors.Add($"Уровень {level.LevelId}: MemoryLimitMb вне 1–128.");
     if (level.SampleTests is null || level.SampleTests.Count < 2)
         errors.Add($"Уровень {level.LevelId}: должно быть минимум 2 открытых теста.");
-    if (level.HiddenTests is null || level.HiddenTests.Count < 1)
-        errors.Add($"Уровень {level.LevelId}: должно быть минимум 1 скрытый тест.");
+    if (level.HiddenTests is null || level.HiddenTests.Count < 3)
+        errors.Add($"Уровень {level.LevelId}: должно быть минимум 3 скрытых теста.");
 }
 
 if (errors.Count > 0)
@@ -79,7 +100,11 @@ if (errors.Count > 0)
 }
 
 // Автопрогон TargetAlgorithm через песочницу
-var executor = new SandboxExecutor();
+var executor = new SandboxExecutor(new SandboxOptions
+{
+    Mode = args.Contains("--docker") ? SandboxMode.Docker : SandboxMode.Process,
+    StartupGraceMs = args.Contains("--docker") ? 12000 : 3000
+});
 
 foreach (var level in levels)
 {
@@ -92,13 +117,27 @@ foreach (var level in levels)
         MemoryLimitMb: level.MemoryLimitMb);
 
     var result = await executor.ExecuteAsync(request, CancellationToken.None);
-    if (!result.Success)
+    if (!result.Success || result.Outcomes.Count != level.SampleTests.Count + level.HiddenTests.Count)
     {
         Console.Error.WriteLine($"[LevelValidator] Эталон уровня {level.LevelId} ({level.Title}) провалил тесты: {result.Status} — {result.Message}");
         return 1;
     }
 
     Console.WriteLine($"[LevelValidator] Уровень {level.LevelId} ({level.Title}): эталон прошёл все тесты.");
+}
+
+if (args.Contains("--load"))
+{
+    var checks = Enumerable.Range(0, 36).Select(i =>
+    {
+        var level = levels[i % levels.Count];
+        var request = new SandboxRequest(level.TargetAlgorithm, level.MethodSignature,
+            level.SampleTests.Select(t => new TestCaseDto(t.InputJson, t.ExpectedOutputJson)).ToArray(), []);
+        return executor.ExecuteAsync(request, CancellationToken.None);
+    });
+    var reports = await Task.WhenAll(checks);
+    Console.WriteLine($"Нагрузка: успешно {reports.Count(r => r.Success)} из {reports.Length}.");
+    if (reports.Any(r => !r.Success)) return 1;
 }
 
 Console.WriteLine($"[LevelValidator] OK: проверено уровней: {levels.Count}.");

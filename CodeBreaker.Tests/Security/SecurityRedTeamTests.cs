@@ -21,7 +21,7 @@ public sealed class SecurityRedTeamTests
             TimeLimitMs: timeLimitMs,
             MemoryLimitMb: memoryLimitMb);
 
-    private static ISandboxExecutor CreateExecutor() => new SandboxExecutor();
+    private static ISandboxExecutor CreateExecutor() => WorkerFixture.Create();
 
     [Theory]
     [InlineData("dynamic y = x; return (int)y;")]

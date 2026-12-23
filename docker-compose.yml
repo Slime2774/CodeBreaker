@@ -1,0 +1,42 @@
+services:
+  server:
+    build:
+      context: .
+      dockerfile: Server.Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Game: Data Source=/data/game.db
+      Sandbox__Mode: Docker
+      Sandbox__StartupGraceMs: 12000
+      Logging__Console__FormatterName: json
+      DOCKER_HOST: unix:///run/worker.sock
+    group_add:
+      - "${WORKER_GID:?Set the group ID of the dedicated Docker socket}"
+    volumes:
+      - game_data:/data
+      - type: bind
+        source: ${WORKER_SOCKET:?Set the socket of the dedicated worker daemon}
+        target: /run/worker.sock
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+
+  proxy:
+    image: caddy:2-alpine
+    depends_on:
+      - server
+    environment:
+      GAME_DOMAIN: ${GAME_DOMAIN:?Set the server domain}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+
+volumes:
+  game_data:
+  caddy_data:
+  caddy_config:

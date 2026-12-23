@@ -1,4 +1,4 @@
-﻿using CodeBreaker.Shared.Contracts; // Интерфейсы IGameHubServer, IGameHubClient
+using CodeBreaker.Shared.Contracts; // Интерфейсы IGameHubServer, IGameHubClient
 using CodeBreaker.Shared.Models; // Модели DTO (RoomStateDto, JoinRoomResponse и т.д.)
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client; // Библиотека SignalR клиента
@@ -7,6 +7,11 @@ using System.Linq; // Для LINQ методов (Select)
 using System.Threading.Tasks; // Асинхронность (Task, await)
 
 // Точка входа в приложение (Top-level statements)
+if (args is ["--smoke", var endpoint])
+{
+    await SmokeTest.Run(endpoint);
+    return;
+}
 await TestSignalRClientAsync();
 
 /// <summary>

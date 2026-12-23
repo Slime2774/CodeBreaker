@@ -56,7 +56,8 @@ public sealed class MatchTimerService(
 
         var now = DateTimeOffset.UtcNow;
         state.DurationSec = NormalizeDuration(state.Settings);
-        state.EndsAtUtc = now.AddSeconds(state.DurationSec);
+        state.EndsAtUtc = state.Settings.Mode == GameMode.Race && state.Settings.Unlimited
+            ? null : now.AddSeconds(state.DurationSec);
         state.RoundNumber = 1;
         state.ResetMatchFinishedFlag();
         state.IsExpired = false;
@@ -82,7 +83,8 @@ public sealed class MatchTimerService(
         if (!state.TryMarkMatchFinishedSaved())
             return;
 
-        var rankedPlayers = RankPlayers(playersSnapshot, state.Settings.Mode, totalLevels);
+        List<Player> rankedPlayers;
+        lock (room) rankedPlayers = room.Game.Standings(room);
 
         int matchId;
         if (room.CurrentMatchId is int existingId)
@@ -112,7 +114,7 @@ public sealed class MatchTimerService(
                 PlayerId = pId,
                 Place = i + 1,
                 Score = p.Score,
-                PenaltySeconds = p.PenaltySeconds,
+                PenaltySeconds = p.AppliedPenalty,
                 Attempts = p.Attempts,
                 SolvedLevels = GetSolvedLevels(p, totalLevels)
             });
@@ -125,41 +127,50 @@ public sealed class MatchTimerService(
     {
         foreach (var (roomId, state) in _roomStates)
         {
-            if (!state.IsRunning)
-                continue;
-
             var room = roomManager.GetRoom(roomId);
-            if (room is null || room.Players.IsEmpty)
+            if (room == null) { RemoveRoom(roomId); continue; }
+            bool save, changed = false;
+            RoomStateV4Dto snapshot;
+            lock (room)
             {
-                RemoveRoom(roomId);
-                continue;
+                foreach (var p in room.Players.Values.Where(p => p.ReconnectUntil <= now).ToArray())
+                {
+                    if (state.IsRunning && room.Settings.Mode == GameMode.BattleRoyale)
+                        room.Game.Withdraw(room, state, p.Name, now);
+                    roomManager.RemovePlayer(p.ConnectionId);
+                    changed = true;
+                }
+                if (room.Players.IsEmpty) { RemoveRoom(roomId); continue; }
+                if (!state.IsRunning && !changed) continue;
+                if (state.IsRunning && state.GetRemainingSeconds(now) <= 0)
+                {
+                    room.Game.Advance(room, state, now, true);
+                    changed = true;
+                }
+                if (state.IsFrozen(now) && !state.IsBoardFrozen)
+                {
+                    room.Game.Freeze(room, state, now);
+                    state.IsBoardFrozen = room.IsBoardFrozen = true;
+                    changed = true;
+                }
+                save = state.IsExpired && !room.Saving;
+                if (save) room.Saving = true;
+                snapshot = room.ToV4Dto(room.Settings.LevelCount, now) with { Timer = state.ToTimerDto(now) };
             }
-
-            var remaining = state.GetRemainingSeconds(now);
-            if (remaining <= 0)
+            if (save)
             {
-                state.IsRunning = false;
-                state.IsExpired = true;
-                state.EndsAtUtc = null;
-                state.IsBoardFrozen = false;
-                state.FreezeUntilUtc = null;
-                room.IsMatchRunning = false;
-                room.MatchEndsAtUtc = null;
-                room.IsBoardFrozen = false;
-                room.FreezeUntilUtc = null;
-
-                logger.LogInformation("Таймер матча в комнате {RoomId} завершён.", roomId);
-                await SaveFinishedMatchFromScopeAsync(room, state, ct);
+                try { await SaveFinishedMatchFromScopeAsync(room, state, ct); }
+                finally { room.Saving = false; }
             }
-            else if (state.IsFrozen(now) && !state.IsBoardFrozen)
-            {
-                state.IsBoardFrozen = true;
-                room.IsBoardFrozen = true;
-            }
-
             try
             {
-                await hubContext.Clients.Group(roomId).TimerTick(state.ToTimerDto(now));
+                var group = hubContext.Clients.Group(roomId);
+                if (changed)
+                {
+                    await group.RoomStateV4Updated(snapshot);
+                    await group.RoomStateUpdated(new(roomId, snapshot.TotalLevels, snapshot.Players));
+                }
+                await group.TimerTick(snapshot.Timer);
             }
             catch (Exception ex)
             {
@@ -203,30 +214,6 @@ public sealed class MatchTimerService(
             logger.LogWarning(ex, "Не удалось сохранить завершённый по таймеру матч в SQLite для комнаты {RoomId}.", room.RoomId);
         }
     }
-
-    private static List<Player> RankPlayers(List<Player> players, GameMode mode, int? totalLevels) =>
-        mode switch
-        {
-            GameMode.Blitz => players
-                .OrderByDescending(p => p.Score)
-                .ThenByDescending(p => GetSolvedLevels(p, totalLevels))
-                .ThenBy(p => p.PenaltySeconds)
-                .ThenBy(p => p.Attempts)
-                .ToList(),
-            GameMode.Sprint => players
-                .OrderByDescending(p => GetSolvedLevels(p, totalLevels))
-                .ThenBy(p => p.PenaltySeconds)
-                .ThenByDescending(p => p.Score)
-                .ThenBy(p => p.Attempts)
-                .ToList(),
-            _ => players
-                .OrderByDescending(p => p.IsFinished)
-                .ThenByDescending(p => GetSolvedLevels(p, totalLevels))
-                .ThenBy(p => p.PenaltySeconds)
-                .ThenByDescending(p => p.Score)
-                .ThenBy(p => p.Attempts)
-                .ToList()
-        };
 
     private static int GetSolvedLevels(Player player, int? totalLevels) =>
         player.IsFinished && totalLevels is not null
