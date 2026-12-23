@@ -12,6 +12,9 @@ public sealed class LevelTestCase
 public sealed class LevelConfig
 {
     public int LevelId { get; init; }
+    public string Difficulty { get; init; } = "";
+    public string Category { get; init; } = "";
+    public string[] Tags { get; init; } = [];
     public string Title { get; init; } = string.Empty;
     public string Description { get; init; } = string.Empty;
     public string MethodSignature { get; init; } = string.Empty;

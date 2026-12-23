@@ -13,6 +13,13 @@ public interface IGameHubServer
     Task<IReadOnlyList<OpenRoomDto>> GetOpenRooms()
         => Task.FromResult<IReadOnlyList<OpenRoomDto>>([]);
     Task LeaveRoom();
+    Task<SubmissionResultDto> RunSamples(string code);
+    Task<LevelDto?> GetCurrentLevel();
+    Task<JoinRoomResponse> ResumeRoom(string roomId, string token);
+    Task<SolutionDto[]> GetOpponentSolutions(int levelId);
+    Task<LeaderDto[]> GetLeaderboard();
+    Task<HistoryDto[]> GetMatchHistory(string nickname);
+    Task<int[]> GetSolvedLevels(string nickname);
 }
 
 public interface IGameHubClient

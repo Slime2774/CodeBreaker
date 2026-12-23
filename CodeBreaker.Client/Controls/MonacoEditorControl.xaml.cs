@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.IO;
 using System.Text.Json;
@@ -38,7 +38,8 @@ public partial class MonacoEditorControl : UserControl, IDisposable
         if (DesignerProperties.GetIsInDesignMode(this))
             return;
 
-        await InitializeAsync();
+        try { await InitializeAsync(); }
+        catch (Exception ex) { SecurityOrBridgeError?.Invoke($"Ошибка запуска WebView2: {ex.Message}"); }
     }
 
     public async Task InitializeAsync()
@@ -59,7 +60,9 @@ public partial class MonacoEditorControl : UserControl, IDisposable
             "WebView2");
 
         var env = await CoreWebView2Environment.CreateAsync(userDataFolder: userDataFolder);
+        if (_disposed) return;
         await Browser.EnsureCoreWebView2Async(env);
+        if (_disposed) return;
 
         var core = Browser.CoreWebView2;
         if (core is null)
@@ -68,11 +71,7 @@ public partial class MonacoEditorControl : UserControl, IDisposable
             return;
         }
 
-#if DEBUG
-        const bool debugMode = true;
-#else
         const bool debugMode = false;
-#endif
         core.Settings.AreDevToolsEnabled = debugMode;
         core.Settings.AreDefaultContextMenusEnabled = debugMode;
         core.Settings.AreBrowserAcceleratorKeysEnabled = debugMode;
@@ -157,6 +156,9 @@ public partial class MonacoEditorControl : UserControl, IDisposable
                         CodeChanged?.Invoke(valueProp.GetString() ?? string.Empty);
                     break;
 
+                case "toggleBoard":
+                    ToggleBoard?.Invoke();
+                    break;
                 case "submitRequested":
                     SubmitRequested?.Invoke();
                     break;
@@ -166,6 +168,14 @@ public partial class MonacoEditorControl : UserControl, IDisposable
         {
             SecurityOrBridgeError?.Invoke($"Invalid bridge payload: {ex.Message}");
         }
+    }
+
+    public event Action? ToggleBoard;
+
+    public void FocusEditor()
+    {
+        Browser.Focus();
+        Browser.CoreWebView2?.PostWebMessageAsJson("""{"type":"focus"}""");
     }
 
     public void SetValue(string code, string language = "csharp")

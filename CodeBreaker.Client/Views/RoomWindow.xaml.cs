@@ -1,504 +1,284 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using CodeBreaker.Client.Services;
 using CodeBreaker.Shared.Models;
 
-namespace CodeBreaker.Client.Views
+namespace CodeBreaker.Client.Views;
+
+public partial class RoomWindow : Window
 {
-    public partial class RoomWindow : Window
+    private readonly GameHubClient hub;
+    private readonly INavigationService navigation;
+    private readonly string room;
+    private RoomStateV4Dto? state;
+    private PlayerDto? Me => state?.Players.FirstOrDefault(p => p.Name == hub.Name);
+    private ResultsPodiumWindow? podium;
+    private int levelId;
+    private string code = "";
+    private bool busy, closed, completed;
+    private int revision;
+
+    public RoomWindow(GameHubClient client, INavigationService navigation, RoomStateDto initial, LevelDto? level)
     {
-        private readonly GameHubClient _hubClient;
-        private readonly INavigationService _navigationService;
+        InitializeComponent();
+        hub = client;
+        this.navigation = navigation;
+        room = initial.RoomId;
+        RoomId.Content = room;
+        Connection.Text = $"{hub.Name}   ·   Подключено";
+        hub.Updated += Update;
+        hub.Tick += TimerChanged;
+        hub.PlayerSolvedLevel += Solved;
+        hub.ConnectionStatusChanged += Status;
+        CodeEditor.CodeChanged += value => code = value;
+        CodeEditor.SecurityOrBridgeError += Status;
+        CodeEditor.ToggleBoard += Toggle;
+        CodeEditor.SubmitRequested += async () => await Check(false);
+        CodeEditor.EditorReady += Buttons;
+        if (level != null) Apply(level);
+        Loaded += (_, _) =>
+        {
+            if (hub.Snapshot is { } snapshot) Update(snapshot);
+        };
+        Buttons();
+    }
 
-        private IReadOnlyList<PlayerDto> _currentPlayers = new List<PlayerDto>();
-        private LevelDto? _currentLevel;
-        private bool _isSubmitting;
-        private bool _resultsShown;
+    private void Log(string message)
+    {
+        EventLogListBox.Items.Insert(0, $"{DateTime.Now:HH:mm:ss}   {message}");
+        if (EventLogListBox.Items.Count > 250) EventLogListBox.Items.RemoveAt(250);
+    }
 
-        private string _currentCode = """
-            public class Solution
+    private void Status(string text)
+    {
+        Connection.Text = text;
+        Log(text);
+        Buttons();
+    }
+
+    private void Apply(LevelDto level)
+    {
+        if (levelId == level.LevelId) return;
+        levelId = level.LevelId;
+        TaskTitle.Text = level.Title;
+        Description.Text = level.Description;
+        Signature.Text = level.MethodSignature;
+        Examples.Text = string.Join("\n\n", level.SampleTests.Select(t => $"{t.InputJson}  →  {t.ExpectedOutputJson}"));
+        code = level.StarterCode;
+        CodeEditor.SetValue(code);
+    }
+
+    private async void Update(RoomStateV4Dto next)
+    {
+        if (next.RoomId != room || closed) return;
+        var old = state;
+        var version = ++revision;
+        state = next;
+        foreach (var name in next.Players.Select(p => p.Name).Except(old?.Players.Select(p => p.Name) ?? []))
+            Log($"{name} в комнате");
+        foreach (var name in (old?.Players.Select(p => p.Name) ?? []).Except(next.Players.Select(p => p.Name)))
+            Log($"{name} вышел");
+        if (old?.Players.FirstOrDefault()?.Name != next.Players.FirstOrDefault()?.Name && next.Timer.IsRunning)
+            Log($"Лидер — {next.Players.FirstOrDefault()?.Name}");
+        bool restart = old?.MatchNumber != next.MatchNumber;
+        bool round = old?.Timer.RoundNumber != next.Timer.RoundNumber;
+        if (restart || round)
+        {
+            completed = false;
+            if (next.Timer.IsRunning) Log($"Матч {next.MatchNumber} · раунд {next.Timer.RoundNumber}");
+        }
+        if (restart && old != null)
+        {
+            levelId = 0;
+            podium?.Close();
+            ResultMessageText.Text = ResultStatusBadgeText.Text = ResultTestsCounterText.Text = "";
+            TestResultsListBox.ItemsSource = null;
+        }
+        pinned = next.Settings.Mode == GameMode.BattleRoyale && Me?.Spectating == true && !next.Finished;
+        Board.Render(next);
+        if (pinned || !next.Timer.IsRunning) ShowBoard(true);
+        else if (restart || round || !BoardButton.IsEnabled) ShowBoard(false);
+        TimerChanged(next.Timer);
+        Buttons();
+        if (next.Finished)
+        {
+            if (podium == null && old?.Finished != true)
             {
-                public int Solve(int a, int b)
-                {
-                    // Напиши свой код здесь
-                    return a + b;
-                }
+                Log("Матч завершён");
+                podium = new ResultsPodiumWindow(hub, next) { Owner = this };
+                podium.Closed += (_, _) => podium = null;
+                podium.Show();
             }
-            """;
-
-        public RoomWindow(
-            GameHubClient hubClient,
-            INavigationService navigationService,
-            RoomStateDto initialState,
-            LevelDto? initialLevel = null)
-        {
-            InitializeComponent();
-
-            _hubClient = hubClient;
-            _navigationService = navigationService;
-
-            _hubClient.RoomStateUpdated += OnRoomStateUpdated;
-            _hubClient.PlayerSolvedLevel += OnPlayerSolvedLevel;
-            _hubClient.ConnectionStatusChanged += OnConnectionStatusChanged;
-
-            CodeEditor.CodeChanged += OnCodeChanged;
-            CodeEditor.SecurityOrBridgeError += OnEditorError;
-            CodeEditor.SubmitRequested += OnEditorSubmitRequested;
-
-            ApplyConnectionStatus(_hubClient.IsConnected ? "Подключено к серверу." : "Подключение...");
-
-            LogEvent("System", "Окно комнаты инициализировано.");
-
-            ApplyRoomState(initialState);
-
-            if (initialLevel is not null)
-            {
-                ApplyLevel(initialLevel);
-            }
-            else
-            {
-                CodeEditor.SetValue(_currentCode, "csharp");
-            }
+            return;
         }
-
-        // --- ОБРАБОТЧИКИ СОБЫТИЙ ---
-
-        private void OnCodeChanged(string code)
+        if (old?.Finished == true) Log("Начался реванш");
+        if (next.Settings.Mode == GameMode.Blitz && round && !restart)
         {
-            _currentCode = code;
+            ShowBoard(true);
+            _ = HideAfterRound(boardVersion);
         }
-
-        private void OnEditorError(string error)
-        {
-            Dispatcher.Invoke(() => LogEvent("Monaco", error));
-        }
-
-        private void OnEditorSubmitRequested()
-        {
-            Dispatcher.Invoke(async () => await SubmitCurrentCodeAsync());
-        }
-
-        private void OnRoomStateUpdated(RoomStateDto state)
-        {
-            Dispatcher.Invoke(() => ApplyRoomState(state));
-        }
-
-        private void OnPlayerSolvedLevel(string playerName, int levelId)
-        {
-            Dispatcher.Invoke(() =>
-            {
-                var totalLevels = _currentPlayers.Count == 0 && _currentLevel is not null
-                    ? _currentLevel.LevelId
-                    : FindTotalLevels();
-
-                LogEvent("Game", $"🎉 Игрок '{playerName}' прошёл уровень {levelId}!");
-
-                if (totalLevels > 0 && levelId >= totalLevels)
-                {
-                    LogEvent("Game", $"🏆 Игрок '{playerName}' победил в матче!");
-                    ShowResultsOverlay(_currentPlayers, winnerName: playerName);
-                }
-            });
-        }
-
-        private void OnConnectionStatusChanged(string status)
-        {
-            Dispatcher.Invoke(() =>
-            {
-                ApplyConnectionStatus(status);
-                LogEvent("Network", status);
-            });
-        }
-
-        // --- ЛОГИКА ИНТЕРФЕЙСА ---
-
-        private int FindTotalLevels()
-        {
-            if (LevelsInfoTextBlock.Text.StartsWith("Всего уровней:", StringComparison.Ordinal)
-                && int.TryParse(LevelsInfoTextBlock.Text.Replace("Всего уровней:", "").Trim(), out var total))
-            {
-                return total;
-            }
-
-            return 0;
-        }
-
-        private void ApplyConnectionStatus(string status)
-        {
-            ConnectionStatusTextBlock.Text = $"Статус: {status}";
-
-            if (status.Contains("Connected") || status.Contains("Подключено") || status.Contains("восстановлено"))
-                ConnectionStatusTextBlock.Foreground = Brushes.LightGreen;
-            else if (status.Contains("Disconnected") || status.Contains("Отключено") || status.Contains("закрыто"))
-                ConnectionStatusTextBlock.Foreground = Brushes.Red;
-            else
-                ConnectionStatusTextBlock.Foreground = Brushes.Yellow;
-        }
-
-        private void ApplyRoomState(RoomStateDto state)
-        {
-            if (state == null) return;
-
-            RoomIdTextBlock.Text = state.RoomId;
-            LevelsInfoTextBlock.Text = $"Всего уровней: {state.TotalLevels}";
-
-            PlayersListBox.ItemsSource = state.Players;
-
-            DetectPlayerChanges(state.Players);
-
-            _currentPlayers = state.Players;
-
-            // Если все игроки в комнате завершили игру — показываем итоговый экран
-            if (state.Players.Count > 0 && state.Players.All(p => p.IsFinished))
-            {
-                ShowResultsOverlay(state.Players);
-            }
-        }
-
-        private void ApplyLevel(LevelDto level)
-        {
-            _currentLevel = level;
-
-            TaskTitleText.Text = $"Уровень {level.LevelId}: {level.Title}";
-            TaskDescriptionText.Text = level.Description;
-            TaskSignatureText.Text = level.MethodSignature;
-
-            if (level.SampleTests is { Count: > 0 })
-            {
-                var lines = level.SampleTests.Select((test, index) =>
-                {
-                    var (input, expected) = test;
-                    return $"#{index + 1} Вход: {input}\n   Выход: {expected}";
-                });
-                TaskExamplesText.Text = string.Join("\n\n", lines);
-            }
-            else
-            {
-                TaskExamplesText.Text = "Примеры отсутствуют.";
-            }
-
-            if (!string.IsNullOrWhiteSpace(level.StarterCode))
-            {
-                _currentCode = level.StarterCode;
-            }
-            else if (!string.IsNullOrWhiteSpace(level.MethodSignature))
-            {
-                var signature = level.MethodSignature.Trim();
-                if (!signature.StartsWith("public", StringComparison.OrdinalIgnoreCase))
-                    signature = "public " + signature;
-
-                _currentCode = $$"""
-                    public class Solution
-                    {
-                        {{signature}}
-                        {
-                            // Напиши свой код здесь
-                            throw new NotImplementedException();
-                        }
-                    }
-                    """;
-            }
-
-            CodeEditor.SetValue(_currentCode, "csharp");
-        }
-
-        private void DetectPlayerChanges(IReadOnlyList<PlayerDto> newPlayers)
-        {
-            var joined = newPlayers.Select(p => p.Name)
-                                   .Except(_currentPlayers.Select(p => p.Name));
-
-            var left = _currentPlayers.Select(p => p.Name)
-                                      .Except(newPlayers.Select(p => p.Name));
-
-            foreach (var name in joined)
-                LogEvent("Room", $"👋 Игрок '{name}' присоединился к комнате.");
-
-            foreach (var name in left)
-                LogEvent("Room", $"🚪 Игрок '{name}' покинул комнату.");
-        }
-
-        private void LogEvent(string category, string message)
-        {
-            string timestamp = DateTime.Now.ToString("HH:mm:ss");
-            string logEntry = $"[{timestamp}] [{category}] {message}";
-
-            EventLogListBox.Items.Add(logEntry);
-
-            if (EventLogListBox.Items.Count > 0)
-                EventLogListBox.ScrollIntoView(EventLogListBox.Items[EventLogListBox.Items.Count - 1]);
-        }
-
-        // --- ИТОГОВЫЙ ЭКРАН РЕЗУЛЬТАТОВ ---
-
-        private void ShowResultsOverlay(IReadOnlyList<PlayerDto> players, string? winnerName = null)
-        {
-            if (_resultsShown || ResultsOverlay.Visibility == Visibility.Visible)
-                return;
-
-            if (players is null || players.Count == 0)
-            {
-                players = _currentPlayers;
-            }
-
-            if (players is null || players.Count == 0)
-            {
-                LogEvent("Game", "⚠️ Нет данных игроков для итогового экрана.");
-                return;
-            }
-
-            _resultsShown = true;
-
-            CodeEditor.Visibility = Visibility.Collapsed;
-
-            var ordered = players
-                .OrderByDescending(p => p.IsFinished)
-                .ThenByDescending(p => p.CurrentLevel)
-                .ThenBy(p => p.Attempts)
-                .ToList();
-
-            var resultItems = ordered
-                .Select((p, index) => new
-                {
-                    Rank = index + 1,
-                    p.Name,
-                    p.CurrentLevel,
-                    p.Attempts
-                })
-                .ToList();
-
-            ResultsListBox.ItemsSource = resultItems;
-
-            if (!string.IsNullOrWhiteSpace(winnerName))
-            {
-                ResultsSummaryText.Text = $"Победитель: {winnerName} 🏆";
-            }
-            else
-            {
-                var first = ordered.FirstOrDefault();
-                ResultsSummaryText.Text = first is not null
-                    ? $"Лучший результат: {first.Name} (уровень {first.CurrentLevel})"
-                    : "Матч завершён.";
-            }
-
-
-            ResultsOverlay.Visibility = Visibility.Visible;
-
-            LogEvent("Game", "📊 Показан итоговый экран результатов комнаты.");
-        }
-
-        // --- КНОПКИ ---
-
-        private void CopyRoomId_Click(object sender, RoutedEventArgs e)
+        var expected = next.LevelIds?.ElementAtOrDefault((Me?.CurrentLevel ?? 1) - 1);
+        if ((expected != levelId && !pinned && !next.Timer.IsBoardFrozen) || levelId == 0 || round)
         {
             try
             {
-                Clipboard.SetText(RoomIdTextBlock.Text);
-                LogEvent("UI", "ID комнаты скопирован в буфер обмена.");
+                var current = await hub.CurrentAsync();
+                if (version == revision && !closed && current != null) Apply(current);
             }
-            catch (Exception ex)
-            {
-                LogEvent("Error", $"Не удалось скопировать: {ex.Message}");
-            }
-        }
-
-        private async void SubmitCodeButton_Click(object sender, RoutedEventArgs e)
-        {
-            await SubmitCurrentCodeAsync();
-        }
-
-        private async Task SubmitCurrentCodeAsync()
-        {
-            if (_isSubmitting)
-                return;
-
-            var code = _currentCode;
-            if (string.IsNullOrWhiteSpace(code))
-            {
-                LogEvent("Submit", "⚠️ Поле кода пустое. Напишите решение перед отправкой.");
-                return;
-            }
-
-            _isSubmitting = true;
-            SetSubmittingState(true);
-
-            try
-            {
-                LogEvent("Submit", "⏳ Отправка решения на проверку...");
-                var result = await _hubClient.SubmitCodeAsync(code);
-                LogSubmissionResult(result);
-            }
-            catch (Exception ex)
-            {
-                LogEvent("Error", $"Ошибка отправки: {ex.Message}");
-            }
-            finally
-            {
-                _isSubmitting = false;
-                SetSubmittingState(false);
-            }
-        }
-
-        private void SetSubmittingState(bool isSubmitting)
-        {
-            SubmitCodeButton.IsEnabled = !isSubmitting;
-            CodeEditor.SetReadOnly(isSubmitting);
-            SubmitStatusTextBlock.Text = isSubmitting
-                ? "Проверка решения... Пожалуйста, подождите."
-                : "Готов к отправке (Ctrl+Enter)";
-            SubmitStatusTextBlock.Foreground = isSubmitting
-                ? Brushes.Yellow
-                : Brushes.Gray;
-        }
-
-        private void LogSubmissionResult(SubmissionResultDto result)
-        {
-            RenderSubmissionResult(result);
-
-            if (result.Success)
-            {
-                LogEvent("Submit", $"✅ {result.Status}: {result.Message}");
-                if (result.GameCompleted)
-                {
-                    LogEvent("Game", "🏆 Вы прошли все уровни!");
-                    TaskTitleText.Text = "Все уровни пройдены!";
-                    TaskDescriptionText.Text = "Поздравляем! Вы успешно решили все задачи.";
-                    SubmitCodeButton.IsEnabled = false;
-
-                    if (_currentPlayers.Count > 0)
-                    {
-                        ShowResultsOverlay(_currentPlayers, winnerName: null);
-                    }
-                }
-                else if (result.NextLevel is not null)
-                {
-                    ApplyLevel(result.NextLevel);
-                    LogEvent("Game", $"➡️ Переход на уровень {result.NextLevel.LevelId}: {result.NextLevel.Title}");
-                }
-            }
-            else
-            {
-                LogEvent("Submit", $"❌ {result.Status}: {result.Message}");
-            }
-
-            foreach (var outcome in result.Outcomes)
-            {
-                if (outcome.IsHidden)
-                {
-                    LogEvent("Test", $"Тест #{outcome.TestIndex + 1} (скрытый): {(outcome.Passed ? "✅ Пройден" : "❌ Провален")}");
-                }
-                else
-                {
-                    var status = outcome.Passed ? "✅" : "❌";
-                    LogEvent("Test", $"{status} Тест #{outcome.TestIndex + 1}: вход={outcome.Input}, ожидалось={outcome.ExpectedOutput}, получено={outcome.ActualOutput}");
-                }
-            }
-        }
-
-        private void RenderSubmissionResult(SubmissionResultDto result)
-        {
-            var (label, bgHex, borderHex) = GetStatusStyle(result.Status, result.Success);
-            var bgBrush = CreateBrush(bgHex);
-            var borderBrush = CreateBrush(borderHex);
-
-            ResultStatusBadge.Background = bgBrush;
-            ResultStatusBadgeText.Text = label;
-            ResultSummaryBorder.BorderBrush = borderBrush;
-            ResultMessageText.Text = string.IsNullOrWhiteSpace(result.Message)
-                ? (result.Success ? "Решение принято!" : "Проверка завершилась с ошибкой.")
-                : result.Message;
-
-            if (result.Outcomes.Count > 0)
-            {
-                var passedCount = result.Outcomes.Count(o => o.Passed);
-                ResultTestsCounterText.Text = $"{passedCount}/{result.Outcomes.Count} тестов";
-            }
-            else
-            {
-                ResultTestsCounterText.Text = string.Empty;
-            }
-
-            var items = result.Outcomes.Select(o =>
-            {
-                var accent = CreateBrush(o.Passed ? "#2EA043" : "#F85149");
-                var statusIcon = o.Passed ? "✅ Пройден" : "❌ Провален";
-                var header = $"Тест #{o.TestIndex + 1} — {statusIcon}";
-                var badge = o.IsHidden ? "(скрытый тест)" : "(открытый тест)";
-                var details = o.IsHidden
-                    ? "Входные и ожидаемые данные скрыты сервером."
-                    : $"Вход: {o.Input ?? "—"}   |   Ожидалось: {o.ExpectedOutput ?? "—"}   |   Получено: {o.ActualOutput ?? "—"}";
-
-                return new TestResultItemView(header, badge, details, accent);
-            }).ToList();
-
-            TestResultsListBox.ItemsSource = items;
-
-            // Автоматически переключаемся на вкладку с результатами
-            BottomTabControl.SelectedItem = ResultsTabItem;
-        }
-
-        private static (string Label, string BadgeHex, string BorderHex) GetStatusStyle(string status, bool success)
-        {
-            if (success || status.Equals("Accepted", StringComparison.OrdinalIgnoreCase))
-                return ("✔ Accepted", "#2EA043", "#2EA043");
-
-            return status switch
-            {
-                "WrongAnswer" => ("✖ WrongAnswer", "#C93C37", "#F85149"),
-                "CompilationError" => ("⚠ CompilationError", "#B56A00", "#D29922"),
-                "TimeLimitExceeded" or "TimeLimit" => ("⏱ TimeLimit", "#9A6700", "#E3B341"),
-                "MemoryLimitExceeded" => ("🧠 MemoryLimit", "#8957E5", "#A371F7"),
-                "SecurityViolation" => ("🛡 SecurityViolation", "#B62324", "#FF7B72"),
-                "RuntimeError" => ("💥 RuntimeError", "#C93C37", "#F85149"),
-                "Cooldown" => ("⏳ Cooldown", "#3B6E8C", "#58A6FF"),
-                _ => (string.IsNullOrWhiteSpace(status) ? "Error" : status, "#555555", "#6E7681")
-            };
-        }
-
-        private static SolidColorBrush CreateBrush(string hex)
-        {
-            var brush = (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
-            brush.Freeze();
-            return brush;
-        }
-
-        private sealed record TestResultItemView(
-            string HeaderText,
-            string BadgeText,
-            string DetailsText,
-            Brush AccentBrush);
-
-        private async void LeaveRoomButton_Click(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                LogEvent("Room", "Выход из комнаты...");
-                await _hubClient.LeaveRoomAsync();
-            }
-            catch (Exception ex)
-            {
-                LogEvent("Error", $"Ошибка при выходе: {ex.Message}");
-            }
-
-            var navigation = (Application.Current as App)?.Navigation;
-            navigation?.ShowLobbyWindow("Player");
-            Close();
-        }
-
-        protected override void OnClosed(EventArgs e)
-        {
-            _hubClient.RoomStateUpdated -= OnRoomStateUpdated;
-            _hubClient.PlayerSolvedLevel -= OnPlayerSolvedLevel;
-            _hubClient.ConnectionStatusChanged -= OnConnectionStatusChanged;
-            CodeEditor.CodeChanged -= OnCodeChanged;
-            CodeEditor.SecurityOrBridgeError -= OnEditorError;
-            CodeEditor.SubmitRequested -= OnEditorSubmitRequested;
-            CodeEditor.Dispose();
-
-            base.OnClosed(e);
+            catch (Exception ex) { Status(ex.Message); }
+            Buttons();
         }
     }
+
+    private async Task HideAfterRound(int version)
+    {
+        await Task.Delay(3000);
+        if (!closed && version == boardVersion) ShowBoard(false);
+    }
+
+    private void Buttons()
+    {
+        if (closed) return;
+        StartButton.Visibility = state?.Host == hub.Name && state.Timer.IsRunning == false ?
+            Visibility.Visible : Visibility.Collapsed;
+        StartButton.Content = state?.Finished == true ? "Реванш" : "Начать матч";
+        var enabled = !busy && !completed && hub.IsConnected && levelId > 0 &&
+            state?.Timer.IsRunning == true && Me is { Spectating: false, IsFinished: false };
+        Submit.IsEnabled = Samples.IsEnabled = enabled;
+        CodeEditor.SetReadOnly(!enabled);
+    }
+
+    private async void Start(object sender, RoutedEventArgs e)
+    {
+        try { await hub.StartAsync(room); }
+        catch (Exception ex) { Status(ex.Message); }
+    }
+
+    private async void RunSamples(object sender, RoutedEventArgs e) => await Check(true);
+    private async void Send(object sender, RoutedEventArgs e) => await Check(false);
+
+    private async Task Check(bool samples)
+    {
+        if (!Submit.IsEnabled || busy) return;
+        busy = true;
+        Buttons();
+        Connection.Text = samples ? "Проверяем примеры…" : "Проверяем решение…";
+        var number = state?.MatchNumber;
+        try
+        {
+            var result = samples ? await hub.SamplesAsync(code) : await hub.SubmitCodeAsync(code);
+            if (closed || state?.MatchNumber != number) return;
+            RenderSubmissionResult(result);
+            Connection.Text = samples ? "Примеры · без штрафа" : result.Status;
+            if (!samples && result.Success)
+            {
+                if (result.NextLevel != null) Apply(result.NextLevel);
+                else completed = true;
+            }
+        }
+        catch (Exception ex) { Status(ex.Message); }
+        finally { busy = false; Buttons(); }
+    }
+
+    private void CopyId(object sender, RoutedEventArgs e)
+    {
+        try { Clipboard.SetText(room); Status("Код комнаты скопирован"); }
+        catch (Exception ex) { Status(ex.Message); }
+    }
+
+    private void Leave(object sender, RoutedEventArgs e) => ReturnToLobby();
+
+    internal async void ReturnToLobby()
+    {
+        IsEnabled = false;
+        try { await hub.LeaveRoomAsync(); }
+        catch (Exception ex) { Status(ex.Message); }
+        navigation.ShowLobbyWindow(hub.Name);
+        Close();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        closed = true;
+        hub.Updated -= Update;
+        hub.Tick -= TimerChanged;
+        hub.PlayerSolvedLevel -= Solved;
+        hub.ConnectionStatusChanged -= Status;
+        CodeEditor.Dispose();
+        base.OnClosed(e);
+    }
+
+    private void RenderSubmissionResult(SubmissionResultDto result)
+    {
+        var (label, bgHex, borderHex) = GetStatusStyle(result.Status, result.Success);
+        var bgBrush = CreateBrush(bgHex);
+        var borderBrush = CreateBrush(borderHex);
+
+        ResultStatusBadge.Background = bgBrush;
+        ResultStatusBadgeText.Text = label;
+        ResultSummaryBorder.BorderBrush = borderBrush;
+        ResultMessageText.Text = string.IsNullOrWhiteSpace(result.Message)
+            ? (result.Success ? "Решение принято!" : "Проверка завершилась с ошибкой.")
+            : result.Message;
+
+        if (result.Outcomes.Count > 0)
+        {
+            var passedCount = result.Outcomes.Count(o => o.Passed);
+            ResultTestsCounterText.Text = $"{passedCount}/{result.Outcomes.Count} тестов";
+        }
+        else
+        {
+            ResultTestsCounterText.Text = string.Empty;
+        }
+
+        var items = result.Outcomes.Select(o =>
+        {
+            var accent = CreateBrush(o.Passed ? "#2EA043" : "#F85149");
+            var statusIcon = o.Passed ? "✅ Пройден" : "❌ Провален";
+            var header = $"Тест #{o.TestIndex + 1} — {statusIcon}";
+            var badge = o.IsHidden ? "(скрытый тест)" : "(открытый тест)";
+            var details = o.IsHidden
+                ? "Входные и ожидаемые данные скрыты сервером."
+                : $"Вход: {o.Input ?? "—"}   |   Ожидалось: {o.ExpectedOutput ?? "—"}   |   Получено: {o.ActualOutput ?? "—"}";
+
+            return new TestResultItemView(header, badge, details, accent);
+        }).ToList();
+
+        TestResultsListBox.ItemsSource = items;
+
+        // Автоматически переключаемся на вкладку с результатами
+        BottomTabControl.SelectedItem = ResultsTabItem;
+    }
+
+    private static (string Label, string BadgeHex, string BorderHex) GetStatusStyle(string status, bool success)
+    {
+        if (success || status.Equals("Accepted", StringComparison.OrdinalIgnoreCase))
+            return ("✔ Accepted", "#2EA043", "#2EA043");
+
+        return status switch
+        {
+            "WrongAnswer" => ("✖ WrongAnswer", "#C93C37", "#F85149"),
+            "CompilationError" => ("⚠ CompilationError", "#B56A00", "#D29922"),
+            "TimeLimitExceeded" or "TimeLimit" => ("⏱ TimeLimit", "#9A6700", "#E3B341"),
+            "MemoryLimitExceeded" => ("🧠 MemoryLimit", "#8957E5", "#A371F7"),
+            "SecurityViolation" => ("🛡 SecurityViolation", "#B62324", "#FF7B72"),
+            "RuntimeError" => ("💥 RuntimeError", "#C93C37", "#F85149"),
+            "Cooldown" => ("⏳ Cooldown", "#3B6E8C", "#58A6FF"),
+            _ => (string.IsNullOrWhiteSpace(status) ? "Error" : status, "#555555", "#6E7681")
+        };
+    }
+
+    private static SolidColorBrush CreateBrush(string hex)
+    {
+        var brush = (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
+        brush.Freeze();
+        return brush;
+    }
+
+    private sealed record TestResultItemView(
+        string HeaderText,
+        string BadgeText,
+        string DetailsText,
+        Brush AccentBrush);
+
 }

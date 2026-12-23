@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using CodeBreaker.Client.Services;
 
 namespace CodeBreaker.Client;
@@ -19,9 +19,8 @@ public partial class App : Application
         HubClient = hubClient;
         Navigation = navigation;
 
-        // Вход через LoginWindow удалён: запуск идёт в LobbyWindow через NavigationService,
-        // а RoomEntered внутри ShowLobbyWindow открывает RoomWindow и закрывает лобби.
-        MainWindow = navigation.ShowLobbyWindow(playerName: "Player");
+        MainWindow = new Views.LoginWindow(navigation, hubClient);
+        MainWindow.Show();
     }
 
     protected override async void OnExit(ExitEventArgs e)

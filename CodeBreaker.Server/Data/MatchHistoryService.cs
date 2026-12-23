@@ -1,9 +1,25 @@
+using CodeBreaker.Shared.Models;
 using Microsoft.EntityFrameworkCore;
 
 namespace CodeBreaker.Server.Data;
 
 public sealed class MatchHistoryService(CodeBreakerDbContext db) : IMatchHistoryService
 {
+    public Task<LeaderDto[]> GetLeaderboard() => db.PlayerStats.AsNoTracking()
+        .Where(s => s.TotalMatches > 0)
+        .OrderByDescending(s => s.LeaderboardPoints).ThenByDescending(s => s.Wins).ThenBy(s => s.Player!.Nickname)
+        .Take(100).Select(s => new LeaderDto(s.Player!.Nickname, s.TotalMatches, s.Wins,
+            s.UniqueSolvedTasks, s.LeaderboardPoints)).ToArrayAsync();
+
+    public Task<HistoryDto[]> GetMatchHistory(string name) => db.MatchParticipants.AsNoTracking()
+        .Where(p => p.Player!.Nickname == name).OrderByDescending(p => p.Match!.StartedAt)
+        .Take(100).Select(p => new HistoryDto(p.Match!.StartedAt, p.Match.RoomId,
+            p.Match.GameMode, p.Place, p.Score, p.SolvedLevels)).ToArrayAsync();
+
+    public Task<int[]> GetSolvedLevels(string name) => db.Submissions.AsNoTracking()
+        .Where(s => s.Player!.Nickname == name && s.Status == "Accepted")
+        .Select(s => s.LevelId).Distinct().OrderBy(id => id).ToArrayAsync();
+
     public async Task<int> GetOrCreatePlayerAsync(string nickname, CancellationToken ct = default)
     {
         var existing = await db.Players.FirstOrDefaultAsync(p => p.Nickname == nickname, ct);
@@ -46,7 +62,7 @@ public sealed class MatchHistoryService(CodeBreakerDbContext db) : IMatchHistory
     public async Task FinishMatchAsync(int matchId, IReadOnlyList<MatchParticipantEntity> participants, CancellationToken ct = default)
     {
         var match = await db.Matches.FirstOrDefaultAsync(m => m.Id == matchId, ct);
-        if (match is null) return;
+        if (match is null || match.Status == "Finished") return;
 
         match.FinishedAt = DateTime.UtcNow;
         match.Status = "Finished";
@@ -56,8 +72,6 @@ public sealed class MatchHistoryService(CodeBreakerDbContext db) : IMatchHistory
             p.MatchId = matchId;
             db.MatchParticipants.Add(p);
         }
-
-        await db.SaveChangesAsync(ct);
 
         foreach (var p in participants)
         {
@@ -70,7 +84,9 @@ public sealed class MatchHistoryService(CodeBreakerDbContext db) : IMatchHistory
 
             stats.TotalMatches++;
             if (p.Place == 1) stats.Wins++;
-            stats.UniqueSolvedTasks = Math.Max(stats.UniqueSolvedTasks, p.SolvedLevels);
+            stats.UniqueSolvedTasks = await db.Submissions
+                .Where(s => s.PlayerId == p.PlayerId && s.Status == "Accepted")
+                .Select(s => s.LevelId).Distinct().CountAsync(ct);
 
             var points = p.SolvedLevels * 10;
             if (p.Place == 1) points += 50;

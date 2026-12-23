@@ -30,3 +30,21 @@ jobs:
 
       - name: Validate levels.json
         run: dotnet run --project CodeBreaker.LevelValidator --no-build --configuration Release -- --path ./CodeBreaker.Server/levels.json
+
+  docker-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: docker build -t codebreaker-sandbox-worker:v4 .
+      - run: docker build -f Server.Dockerfile -t codebreaker-server:ci .
+      - run: dotnet run --project CodeBreaker.LevelValidator -c Release -- --docker --load --path CodeBreaker.Server/levels.json
+      - name: Run sandbox regression tests in Docker
+        env:
+          CODEBREAKER_DOCKER_TESTS: '1'
+        run: dotnet test CodeBreaker.Tests -c Release --filter "FullyQualifiedName~SandboxSecurityTests|FullyQualifiedName~SecurityRedTeamTests"
+      - name: Check worker cleanup
+        run: test -z "$(docker ps -aq --filter name=cb-sb-)"

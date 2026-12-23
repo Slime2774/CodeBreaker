@@ -32,8 +32,12 @@ public sealed class LobbyCreateRoomForm
 
     public string? Validate()
     {
-        if (LevelCount is < 1 or > 20)
-            return "Число уровней (или раундов) должно быть от 1 до 20.";
+        if (GameMode == "Blitz" && (LevelCount is < 3 or > 5 || DurationMinutes is < 3 or > 5))
+            return "Для Блица выберите 3–5 раундов по 3–5 минут.";
+        if (Difficulty != "Mix" && LevelCount > 6)
+            return "Для одной сложности доступно до 6 задач.";
+        if (LevelCount is < 1 or > 18)
+            return "Число уровней (или раундов) должно быть от 1 до 18.";
 
         if (string.Equals(GameMode, "Sprint", StringComparison.OrdinalIgnoreCase))
             DurationMinutes = 15;

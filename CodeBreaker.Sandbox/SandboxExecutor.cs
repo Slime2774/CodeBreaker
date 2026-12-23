@@ -11,6 +11,8 @@ namespace CodeBreaker.Sandbox;
 
 public sealed class SandboxExecutor(SandboxOptions options) : ISandboxExecutor
 {
+    // Bound the number of simultaneous compilers, including sample runs.
+    private readonly SemaphoreSlim slots = new(Math.Clamp(Environment.ProcessorCount / 2, 1, 4));
     private const int DefaultTimeoutMs = 3000;
     private const int DefaultMemoryLimitMb = 128;
     private const int MaxStderrLength = 1000;
@@ -44,9 +46,20 @@ public sealed class SandboxExecutor(SandboxOptions options) : ISandboxExecutor
                     : errorMessage);
         }
 
-        return _options.Mode == SandboxMode.Docker
-            ? await ExecuteInDockerAsync(request, ct)
-            : await ExecuteInProcessAsync(request, ct);
+        request = request with
+        {
+            TimeLimitMs = request.TimeLimitMs > 0 ? Math.Min(5000, request.TimeLimitMs) : DefaultTimeoutMs,
+            MemoryLimitMb = Math.Clamp(request.MemoryLimitMb > 0 ? request.MemoryLimitMb : DefaultMemoryLimitMb,
+                1, Math.Clamp(_options.MemoryLimitMb, 1, DefaultMemoryLimitMb))
+        };
+        await slots.WaitAsync(ct);
+        try
+        {
+            return _options.Mode == SandboxMode.Docker
+                ? await ExecuteInDockerAsync(request, ct)
+                : await ExecuteInProcessAsync(request, ct);
+        }
+        finally { slots.Release(); }
     }
 
     public static IReadOnlyList<string> BuildDockerArguments(
@@ -182,6 +195,9 @@ public sealed class SandboxExecutor(SandboxOptions options) : ISandboxExecutor
             return CreateError("MemoryLimitExceeded", $"Превышен лимит памяти ({memoryLimitMb} МБ).");
         }
 
+        if (process.ExitCode == 124)
+            return CreateError("TimeLimitExceeded", $"Превышено время выполнения ({timeoutMs} мс).");
+
         return ParseWorkerResponse(stdout, stderr, process.ExitCode);
     }
 
@@ -263,7 +279,7 @@ public sealed class SandboxExecutor(SandboxOptions options) : ISandboxExecutor
         }, CancellationToken.None);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(timeoutMs);
+        timeoutCts.CancelAfter(timeoutMs + Math.Max(0, _options.StartupGraceMs));
 
         try
         {
@@ -301,6 +317,9 @@ public sealed class SandboxExecutor(SandboxOptions options) : ISandboxExecutor
 
         var stdout = await stdoutTask;
         var stderr = await stderrTask;
+
+        if (process.ExitCode == 124)
+            return CreateError("TimeLimitExceeded", $"Превышено время выполнения ({timeoutMs} мс).");
 
         return ParseWorkerResponse(stdout, stderr, process.ExitCode);
     }

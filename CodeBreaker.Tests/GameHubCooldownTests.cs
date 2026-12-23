@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using CodeBreaker.Server.Data;
 using CodeBreaker.Server.Hubs;
 using CodeBreaker.Server.Models;
@@ -130,6 +130,47 @@ public sealed class GameHubCooldownTests
         Assert.Equal(300, player.PenaltySeconds);
     }
 
+    [Fact]
+    public async Task Samples_DoNotReadHiddenTestsOrChangeProgress()
+    {
+        var manager = new RoomManager();
+        var sandbox = new FakeSandboxExecutor();
+        var (hub, _) = CreateHub(manager, sandbox);
+        var join = await hub.CreateRoom("Alice");
+        await hub.StartMatch(join.RoomState!.RoomId);
+        var p = manager.GetByConnectionId("conn-1").Player!;
+        p.LastSubmitTime = DateTime.UtcNow;
+        var before = p.LastSubmitTime;
+        Assert.True((await hub.RunSamples("code")).Success);
+        Assert.Empty(sandbox.Request!.HiddenTests);
+        Assert.Single(sandbox.Request.SampleTests);
+        Assert.Equal(before, p.LastSubmitTime);
+        Assert.Equal(0, p.Attempts);
+        Assert.Equal(0, p.SolvedCount);
+        Assert.Empty(p.Solutions);
+        await Assert.ThrowsAsync<HubException>(() => hub.GetOpponentSolutions(1));
+    }
+
+    [Fact]
+    public async Task Room_StartAndRematchRequireHost_AndSamplesCannotStartEarly()
+    {
+        var manager = new RoomManager();
+        var (hub, timer) = CreateHub(manager, new FakeSandboxExecutor());
+        var join = await hub.CreateRoomWithSettings("Alice", new RoomSettingsDto(Unlimited: true));
+        string id = join.RoomState!.RoomId;
+        Assert.Equal("Waiting", (await hub.RunSamples("code")).Status);
+        manager.JoinRoom(id, "other", "Bob");
+        hub.Context = new FakeHubCallerContext("other");
+        await Assert.ThrowsAsync<HubException>(() => hub.StartMatch(id));
+        hub.Context = new FakeHubCallerContext("conn-1");
+        await hub.StartMatch(id);
+        Assert.Null(timer.GetState(id)!.EndsAtUtc);
+        await Assert.ThrowsAsync<HubException>(() => hub.StartMatch(id));
+        Assert.True((await hub.SubmitCode("code")).GameCompleted);
+        await hub.StartMatch(id);
+        Assert.Equal(0, manager.GetByConnectionId("conn-1").Player!.Attempts);
+    }
+
     private static (GameHub Hub, MatchTimerService TimerService) CreateHub(
         IRoomManager roomManager,
         ISandboxExecutor sandboxExecutor)
@@ -167,10 +208,12 @@ public sealed class GameHubCooldownTests
 
     private sealed class FakeSandboxExecutor(bool succeed = true, string status = "Accepted") : ISandboxExecutor
     {
+        public SandboxRequest? Request { get; private set; }
         public bool Called { get; private set; }
 
         public Task<SandboxExecutionResult> ExecuteAsync(SandboxRequest request, CancellationToken ct)
         {
+            Request = request;
             Called = true;
             return Task.FromResult(new SandboxExecutionResult(
                 Success: succeed,
@@ -190,7 +233,7 @@ public sealed class GameHubCooldownTests
             MethodSignature = "int Solve(int a, int b)",
             StarterCode = "",
             SampleTests = [new LevelTestCase { InputJson = "[1,2]", ExpectedOutputJson = "3" }],
-            HiddenTests = []
+            HiddenTests = [new LevelTestCase { InputJson = "[2,2]", ExpectedOutputJson = "4" }]
         };
 
         public int TotalLevels => 1;

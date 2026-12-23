@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="ru">
 <head>
     <meta charset="utf-8" />
@@ -18,16 +18,15 @@
 <body>
     <div id="container"></div>
 
-    <script>
-        window.MonacoEnvironment = {
-        getWorkerUrl: function () {
-        return "https://monaco.local/vs/base/worker/workerMain.js";
-        }
-        };
-    </script>
     <script src="https://monaco.local/vs/loader.js"></script>
     <script>
         const bridge = window.chrome?.webview;
+        window.addEventListener("keydown", e => {
+            if (e.code !== "Backquote" || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (!e.repeat) bridge?.postMessage({ type: "toggleBoard" });
+        }, true);
         let editor = null;
         let isApplyingFromHost = false;
 
@@ -61,6 +60,7 @@
         const msg = event.data;
         if (!msg || typeof msg !== "object" || !editor) return;
 
+        if (msg.type === "focus") editor.focus();
         if (msg.type === "setValue") {
         isApplyingFromHost = true;
         try {

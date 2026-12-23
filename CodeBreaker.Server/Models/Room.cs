@@ -5,6 +5,11 @@ namespace CodeBreaker.Server.Models;
 
 public class Room
 {
+    public bool Saving { get; set; }
+    public MatchEngine Game { get; } = new();
+    public string? Host { get; set; }
+    public int[] LevelIds { get; set; } = [];
+    public int LevelId(int index) => LevelIds.Length == 0 ? index : LevelIds[index - 1];
     public string RoomId { get; }
     public DateTime CreatedAt { get; } = DateTime.UtcNow;
     public ConcurrentDictionary<string, Player> Players { get; } = new();
@@ -52,26 +57,23 @@ public class Room
 
     public RoomStateDto ToDto(int totalLevels)
     {
-        var playerDtos = Players.Values
-            .OrderBy(p => p.Name)
-            .Select(p => p.ToDto())
-            .ToList();
+        PlayerDto[] playerDtos;
+        lock (this) playerDtos = Game.PublicPlayers(this);
 
         return new RoomStateDto(RoomId, totalLevels, playerDtos);
     }
 
     public RoomStateV4Dto ToV4Dto(int totalLevels, DateTimeOffset nowUtc)
     {
-        var playerDtos = Players.Values
-            .OrderBy(p => p.Name)
-            .Select(p => p.ToDto())
-            .ToList();
+        PlayerDto[] playerDtos;
+        lock (this) playerDtos = Game.PublicPlayers(this);
 
         return new RoomStateV4Dto(
             RoomId: RoomId,
             TotalLevels: totalLevels,
             Settings: Settings,
             Timer: ToTimerDto(nowUtc),
-            Players: playerDtos);
+            Players: playerDtos, MatchNumber: Game.Number, Finished: Game.Finished,
+            Host: Host, Bracket: Game.Bracket.ToArray(), LevelIds: LevelIds);
     }
 }

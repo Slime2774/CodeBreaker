@@ -1,97 +1,77 @@
-# Курсовая работа — CodeBreaker v3.0 («Взлом алгоритмов»)
+# CodeBreaker v4.0
 
-Многопользовательская соревновательная платформа для решения алгоритмических задач на C# с изолированной серверной песочницей, связью в реальном времени по SignalR и десктопным клиентом на WPF с Monaco Editor (WebView2)[cite: 2, 3, 4].
+Соревнования по программированию на C# для Windows. Игроки входят в комнату по шестизначному коду, решают задачи в Monaco и получают результаты через SignalR. В каталоге 18 задач, по шесть каждой сложности.
 
-## Состав решения (`CodeBreaker.sln` / `CodeBreaker.slnx`)
+## Локальный запуск
 
-- **CodeBreaker.Shared** (`net8.0`) — единые DTO, модели тестов, интерфейсы SignalR-хаба и песочницы[cite: 3, 7].
-- **CodeBreaker.Server** (`net8.0`) — авторитетный сервер ASP.NET Core / SignalR (`GameHub`, комнаты, кулдауны, загрузка и самопроверка `levels.json`, оркестрация проверок)[cite: 3, 4, 10].
-- **CodeBreaker.Sandbox** (`net8.0`) — статический анализатор кода (Roslyn AST), контроллер процессов и маскировка отчётов по правилу `S-05`[cite: 3, 4, 5, 10, 11].
-- **CodeBreaker.Sandbox.Worker** (`net8.0`) — изолированный консольный воркер для запуска кода игрока с контролем времени и памяти[cite: 3, 4, 5].
-- **CodeBreaker.Client** (`net8.0-windows`) — WPF-клиент с `LoginWindow`, `RoomWindow`, тёмной темой (`Themes/DarkTheme.xaml`) и Monaco Editor через WebView2[cite: 3, 4, 5, 15].
-- **CodeBreaker.Tests** — модульные и security-тесты (xUnit, включая проверки `S-01`–`S-04`)[cite: 5, 9, 14, 18].
+Нужны Windows, .NET SDK 10 или новее с поддержкой целевой платформы .NET 10 и WebView2 Runtime. В корне репозитория выполните
 
----
-
-## Серверная часть (`CodeBreaker.Server`)
-
-### Архитектура и взаимодействие
-
-- **Хаб:** `GameHub : Hub<IGameHubClient>` (`CreateRoom`, `JoinRoom`, `SubmitCode`, `LeaveRoom`) и события `RoomStateUpdated`, `PlayerSolvedLevel`[cite: 4, 7, 9, 10].
-- **Состояние:** потокобезопасные словари (`ConcurrentDictionary`) для комнат, игроков (`CurrentLevel`, `Attempts`, `LastSubmitTime`) и очистки пустых комнат[cite: 4, 9, 11].
-- **Пайплайн `SubmitCode`:**
-  - Проверка сессии, кулдауна (не менее 2 секунд) и размера кода (до 10 240 байт / 10 КБ)[cite: 4, 5, 10].
-  - Проверка через Roslyn AST (`S-01`, `S-02`), компиляция и запуск `Sandbox.Worker` (`TimeLimitMs` по умолчанию 3000 мс, макс. 5000 мс; `WorkingSet64 <= 128 МБ` с проверкой каждые 50 мс)[cite: 4, 5, 10, 11].
-  - Маскировка скрытых тестов по правилу `S-05` (`IsHidden = true`, скрытие входа и ожидаемого ответа для `HiddenTests`)[cite: 5, 10, 11].
-  - При успехе — инкремент `CurrentLevel`, выдача следующего `LevelDto` отправителю и рассылка обновлений комнате; при ошибке диагностика уходит только отправителю[cite: 4, 10, 11].
-
-```text
-[CodeBreaker.Client (WPF + WebView2/Monaco)]
-        |  SignalR (WebSockets, withAutomaticReconnect)
-        v
-[CodeBreaker.Server (ASP.NET Core 8.0, GameHub)]
-   |          |
-   |          +--> levels.json (загрузка + самопроверка TargetAlgorithm при старте)
-   v
-[CodeBreaker.Sandbox] ---> [CodeBreaker.Sandbox.Worker (изолированный процесс)]
+```powershell
+dotnet restore CodeBreaker.slnx
+dotnet build CodeBreaker.slnx -c Release --no-restore
+dotnet run --project CodeBreaker.Server -c Release --no-build --launch-profile http
 ```
 
-### Схема `levels.json`
+Дождитесь самопроверки всех эталонов и сообщения о запуске на порту 5000. В другом терминале запустите клиент. Повторите команду для второго игрока с другим ником.
 
-При старте сервер прогоняет `TargetAlgorithm` по всем тестам уровня; клиенту отправляются только `LevelId`, `Title`, `Description`, `MethodSignature`, `StarterCode` и `SampleTests` (`TargetAlgorithm` и `HiddenTests` наружу не отдаются)[cite: 4, 5, 6, 10].
-
-```json
-[
-  {
-    "LevelId": 1,
-    "Title": "Сумма двух чисел",
-    "Description": "Верните сумму двух целых чисел a и b.",
-    "MethodSignature": "public static int Solve(int a, int b)",
-    "StarterCode": "public static int Solve(int a, int b)\n{\n    // Ваш код\n    return 0;\n}",
-    "SampleTests": [
-      { "InputJson": "[1, 2]", "ExpectedOutputJson": "3" }
-    ],
-    "HiddenTests": [
-      { "InputJson": "[100, -40]", "ExpectedOutputJson": "60" }
-    ],
-    "TargetAlgorithm": "public static int Solve(int a, int b) => a + b;",
-    "TimeLimitMs": 3000,
-    "MemoryLimitMb": 128
-  }
-]
+```powershell
+dotnet run --project CodeBreaker.Client -c Release --no-build
 ```
 
-### Добавление нового уровня
+Адрес для входа — `http://localhost:5000`. Проверка доступности — `/health`, хаб — `/gamehub`. Профиль разработки использует Process для доверенных локальных задач. Не открывайте этот профиль для внешних участников. [Подробнее о клиенте](CodeBreaker.Client/README.md).
 
-1. Добавьте объект с уникальным `LevelId` в `levels.json`[cite: 4, 10, 13].
-2. Заполните `Title`, `Description`, `MethodSignature`, `StarterCode` и согласованный `TargetAlgorithm`[cite: 4, 10, 13].
-3. Заполните `SampleTests` и `HiddenTests` в формате JSON-строк (`InputJson`, `ExpectedOutputJson`)[cite: 4, 6, 10, 13].
-4. При необходимости настройте `TimeLimitMs` (до 5000 мс) и `MemoryLimitMb` (по умолчанию 128)[cite: 4, 5, 10, 13].
-5. Перезапустите сервер и убедитесь, что стартовая самопроверка `TargetAlgorithm` прошла[cite: 4, 10, 13].
+## Правила
 
----
+| Режим | Правило |
+| --- | --- |
+| Гонка | Первый, кто закончил набор. Ноль минут отключает таймер. |
+| Спринт | 15 минут. По числу решённых задач, затем по штрафу. Заморозка скрывает изменения за последние две минуты. |
+| Блиц | 3–5 раундов по 3–5 минут. За сдачу от 100 до 200 очков в зависимости от оставшегося времени. Ошибка снимает 10% стоимости раунда. Можно заморозить последний раунд. |
+| BattleRoyale | 2–16 игроков. PowerOfTwoOnly допускает 2, 4, 8, 16. AnyEven добавляет предварительный раунд и свободные проходы. Финал и игра за бронзу проходят одновременно. |
 
-## Клиентская часть (`CodeBreaker.Client`)
+В сетке пары формируются случайно. При истечении времени без принятого решения приоритет у подключённого игрока, затем у игрока с меньшим числом ошибок, затем у первого игрока пары. Сервер резервирует место при потере связи на 30 секунд. В Гонке и Спринте каждая ошибка на сданной задаче добавляет пять минут. Ошибки компиляции не штрафуются.
 
-- **Тёмная тема (`Themes/DarkTheme.xaml`):** единая палитра для `LoginWindow` и `RoomWindow`, согласованная с `vs-dark` в Monaco Editor[cite: 4, 11, 12, 15].
-- **Безопасность WebView2 (`S-07`):** локальный Monaco монтируется через `https://monaco.local/` (`SetVirtualHostNameToFolderMapping`), доступ к `file://`, DevTools и внешние навигации отключены[cite: 4, 5, 10].
-- **UX редактора:** тема `vs-dark`, режим `csharp`, подстановка `StarterCode` при смене уровня (с защитой от потери несохранённых правок) и индикатор состояния SignalR в шапке[cite: 11, 12].
+Комнаты живут в памяти. SQLite хранит матчи, участников, отправки и статистику. Рейтинг даёт 10 баллов за задачу в матче и 50/30/20 за первые три места. Уникальные задачи считаются по разным LevelId принятых отправок. Ник служит идентификатором статистики, регистрации и подтверждения владения ником нет. Сервер сохраняет отправленный код. Настройка просмотра открывает только принятые решения текущего матча.
 
----
+## Проверки
 
-## Проверка сборки и запуск
+```powershell
+dotnet test CodeBreaker.slnx -c Release --no-build
+dotnet run --project CodeBreaker.LevelValidator -c Release --no-build -- --path CodeBreaker.Server/levels.json --load
+# При запущенном локальном сервере. Сценарий записывает тестовый матч в его БД.
+dotnet run --project CodeBreaker.TestClient -c Release --no-build -- --smoke http://localhost:5000/gamehub
+```
 
-Требования для чистой машины: **.NET SDK** (с поддержкой WPF/Windows Desktop для клиента) и **Microsoft Edge WebView2 Runtime**[cite: 2, 4, 15].
+Валидатор проверяет структуру JSON, теги, минимум два открытых и три скрытых теста, затем выполняет эталоны. Флаг `--load` добавляет 36 проверок, `--docker` включает контейнерный Worker. Обычный лимит решения 3 с, максимальный 5 с. Компиляция имеет отдельный запас времени. В CI Windows собирает решение и запускает xUnit, Linux собирает образы и проверяет эталоны в Docker.
+
+## Онлайн через Docker Compose и WSS
+
+Конфигурация рассчитана на Linux, Docker Compose, выделенный Docker daemon для проверок и домен с DNS-записью на сервер. Для Caddy нужны доступные порты 80 и 443. В контейнер сервера передаётся сокет с правами управления выделенным daemon. Не используйте основной системный сокет или daemon, обслуживающий другие проекты. Сокет должен быть доступен на чтение и запись группе WORKER_GID.
+
+Пример подготовки в Bash. Укажите свой домен и путь к сокету выделенного daemon.
 
 ```bash
-# Сборка и тесты всего решения (используйте CodeBreaker.sln или CodeBreaker.slnx)
-dotnet restore
-dotnet build -c Release --no-restore
-dotnet test -c Release --no-build
-
-# Запуск сервера
-dotnet run --project CodeBreaker.Server -c Release
-
-# Запуск WPF-клиента
-dotnet run --project CodeBreaker.Client -c Release
+export GAME_DOMAIN=game.example.org
+export WORKER_SOCKET=/run/codebreaker/docker.sock
+export WORKER_GID=$(stat -c '%g' "$WORKER_SOCKET")
+docker --host "unix://$WORKER_SOCKET" build -t codebreaker-sandbox-worker:v4 .
+docker compose config --quiet
+docker compose up -d --build
+docker compose logs -f server
 ```
+
+Для проверки из исходников с .NET SDK выполните
+
+```bash
+DOCKER_HOST="unix://$WORKER_SOCKET" dotnet run --project CodeBreaker.LevelValidator -c Release -- --docker --load
+```
+
+Адрес клиента — `wss://game.example.org`. Caddy завершает TLS и передаёт WebSocket в ASP.NET Core. База хранится в томе game_data. Сервер пишет структурированные логи в stdout. Остановка без удаления томов — `docker compose down`. При изменении Worker пересоберите его образ на выделенном daemon.
+
+## Структура
+
+- Shared содержит контракты SignalR и модели данных.
+- Server управляет комнатами, режимами, таймером, SQLite и выдачей задач.
+- Sandbox выполняет предварительную проверку Roslyn, ограничивает число одновременных запусков и управляет Sandbox.Worker.
+- Client содержит WPF-интерфейс и локальные ресурсы Monaco.
+- Tests, LevelValidator и TestClient проверяют правила, каталог задач и обмен с сервером.

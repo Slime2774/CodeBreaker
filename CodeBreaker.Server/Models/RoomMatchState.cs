@@ -44,6 +44,9 @@ public sealed class RoomMatchState
         if (FreezeUntilUtc is not null && nowUtc < FreezeUntilUtc.Value)
             return true;
 
+        if (IsRunning && Settings.Mode == GameMode.Blitz && RoundNumber == Settings.LevelCount)
+            return true;
+
         if (IsBoardFrozen)
             return true;
 

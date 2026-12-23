@@ -48,9 +48,9 @@ public static class ServerEndpointValidator
 
         var baseHttpUri = builder.Uri;
         var hubPath = baseHttpUri.AbsolutePath.TrimEnd('/');
-        if (!hubPath.EndsWith("/hubs/game", StringComparison.OrdinalIgnoreCase))
+        if (!hubPath.EndsWith("/gamehub", StringComparison.OrdinalIgnoreCase))
         {
-            hubPath = string.IsNullOrEmpty(hubPath) ? "/hubs/game" : $"{hubPath}/hubs/game";
+            hubPath = string.IsNullOrEmpty(hubPath) ? "/gamehub" : $"{hubPath}/gamehub";
         }
 
         var hubBuilder = new UriBuilder(baseHttpUri) { Path = hubPath, Query = string.Empty };

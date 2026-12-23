@@ -21,7 +21,8 @@ public sealed record RoomSettingsDto(
     int DurationSec = 900,
     bool AllowViewOpponentCode = false,
     bool EnableFreeze = false,
-    BracketMode BracketMode = BracketMode.PowerOfTwoOnly);
+    BracketMode BracketMode = BracketMode.PowerOfTwoOnly,
+    bool Unlimited = false);
 
 public sealed record MatchTimerDto(
     bool IsRunning,
@@ -43,4 +44,12 @@ public sealed record RoomStateV4Dto(
     int TotalLevels,
     RoomSettingsDto Settings,
     MatchTimerDto Timer,
-    IReadOnlyList<PlayerDto> Players);
+    IReadOnlyList<PlayerDto> Players,
+    int MatchNumber = 0, bool Finished = false, string? Host = null,
+    IReadOnlyList<DuelDto>? Bracket = null, IReadOnlyList<int>? LevelIds = null);
+
+public record DuelDto(int Round, string Left, string? Right, string? Winner, bool Bronze);
+public record TaskResultDto(int LevelId, int Attempts, bool Accepted, int Points);
+public record SolutionDto(string Player, string Code);
+public record LeaderDto(string Player, int Matches, int Wins, int Solved, int Points);
+public record HistoryDto(DateTime Date, string Room, string Mode, int Place, int Score, int Solved);

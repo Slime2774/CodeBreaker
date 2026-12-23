@@ -40,7 +40,7 @@ public partial class LobbyWindow : Window
         OpenRoomsList.ItemsSource = OpenRooms;
         UpdateBattleRoyaleVisibility();
 
-        _ = RefreshRoomsAsync();
+        Loaded += async (_, _) => await RefreshRoomsAsync();
     }
 
     public void SetRooms(IEnumerable<OpenRoomItem> rooms)
@@ -62,8 +62,10 @@ public partial class LobbyWindow : Window
         var isBr = string.Equals(mode, "BattleRoyale", StringComparison.OrdinalIgnoreCase);
         BracketPanel.Visibility = isBr ? Visibility.Visible : Visibility.Collapsed;
 
-        if (string.Equals(mode, "Sprint", StringComparison.OrdinalIgnoreCase))
-            DurationInput.Text = "15";
+        DurationInput.IsEnabled = mode != "Sprint";
+        LevelCountInput.IsEnabled = !isBr;
+        DurationInput.Text = mode == "Blitz" ? "5" : "15";
+        LevelCountInput.Text = isBr ? "4" : "5";
     }
 
     private void OpenRoomsList_SelectionChanged(object sender, SelectionChangedEventArgs e)

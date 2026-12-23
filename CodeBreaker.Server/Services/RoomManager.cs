@@ -60,6 +60,9 @@ public class RoomManager : IRoomManager
 
         lock (room)
         {
+            if (room.IsMatchRunning || room.Game.Finished || room.Players.Count >= 16 || GetRoom(roomId) != room)
+                return (false, "Матч уже начался или комната заполнена.", null, null);
+
             if (room.Players.Values.Any(p => p.Name.Equals(trimmedName, StringComparison.OrdinalIgnoreCase)))
                 return (false, $"Игрок с именем {trimmedName} уже существует в комнате.", null, null);
 
@@ -67,8 +70,26 @@ public class RoomManager : IRoomManager
             if (!room.Players.TryAdd(connectionId, player))
                 return (false, "Не удалось подключиться к комнате.", null, null);
 
+            room.Host ??= player.Name;
             _connectionToRoom[connectionId] = room.RoomId;
             return (true, null, room, player);
+        }
+    }
+
+    public Player? Resume(Room room, string token, string connectionId)
+    {
+        lock (room)
+        {
+            var player = room.Players.Values.FirstOrDefault(p => p.ResumeToken == token);
+            if (player?.ReconnectUntil is not { } until || until <= DateTimeOffset.UtcNow ||
+                !_connectionToRoom.TryAdd(connectionId, room.RoomId)) return null;
+            _connectionToRoom.TryRemove(player.ConnectionId, out _);
+            room.Players.TryRemove(player.ConnectionId, out _);
+            player.ConnectionId = connectionId;
+            player.ReconnectUntil = null;
+            player.ResumeToken = Guid.NewGuid().ToString("N");
+            room.Players[connectionId] = player;
+            return player;
         }
     }
 
@@ -84,6 +105,8 @@ public class RoomManager : IRoomManager
         {
             room.Players.TryRemove(connectionId, out var removedPlayer);
 
+            if (room.Host == removedPlayer?.Name)
+                room.Host = room.Players.Values.FirstOrDefault(p => p.ReconnectUntil == null)?.Name;
             if (room.Players.IsEmpty)
                 _rooms.TryRemove(roomId, out _);
 

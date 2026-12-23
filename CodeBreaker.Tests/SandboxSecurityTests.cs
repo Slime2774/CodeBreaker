@@ -1,4 +1,4 @@
-﻿using CodeBreaker.Shared.Contracts;
+using CodeBreaker.Shared.Contracts;
 using CodeBreaker.Shared.Models;
 using System;
 using System.Collections.Generic;
@@ -14,52 +14,7 @@ namespace CodeBreaker.Tests
     /// </summary>
     public class SandboxSecurityTests
     {
-        // --- ВСПОМОГАТЕЛЬНЫЙ КЛАСС (MOCK) ---
-        // Так как реальная песочница еще в разработке, мы эмулируем её поведение,
-        // чтобы протестировать сценарии "Успех", "Таймаут" и "Нарушение безопасности".
-        private class MockSandboxExecutor : ISandboxExecutor
-        {
-            public Task<SandboxExecutionResult> ExecuteAsync(SandboxRequest request, CancellationToken ct)
-            {
-                // Сценарий 1: Проверка на бесконечный цикл (эмуляция таймаута)
-                if (request.PlayerCode.Contains("while(true)") || request.PlayerCode.Contains("while (true)"))
-                {
-                    // Эмулируем задержку и возврат ошибки таймаута
-                    return Task.FromResult(new SandboxExecutionResult(
-                        Success: false,
-                        Status: "TimeLimitExceeded",
-                        Message: "Превышено время выполнения (Timeout)",
-                        Outcomes: new List<TestOutcomeDto>()
-                    ));
-                }
-
-                // Сценарий 2: Проверка на запрещенные API (System.IO, File.Delete и т.д.)
-                if (request.PlayerCode.Contains("System.IO") ||
-                    request.PlayerCode.Contains("File.Delete") ||
-                    request.PlayerCode.Contains("Console.WriteLine")) // Console тоже часто блочат в строгих песочницах
-                {
-                    return Task.FromResult(new SandboxExecutionResult(
-                        Success: false,
-                        Status: "SecurityViolation",
-                        Message: "Обнаружен запрещенный API или пространство имен (System.IO)",
-                        Outcomes: new List<TestOutcomeDto>()
-                    ));
-                }
-
-                // Сценарий 3: Успешное выполнение (для корректного кода)
-                return Task.FromResult(new SandboxExecutionResult(
-                    Success: true,
-                    Status: "Accepted",
-                    Message: "OK",
-                    Outcomes: new List<TestOutcomeDto>
-                    {
-                        new TestOutcomeDto(TestIndex: 0, Passed: true, IsHidden: false, Input: "1, 2", ActualOutput: "3", ExpectedOutput: "3")
-                    }
-                ));
-            }
-        }
-
-        private readonly ISandboxExecutor _executor = new MockSandboxExecutor();
+        private readonly ISandboxExecutor _executor = WorkerFixture.Create();
 
         /// <summary>
         /// Тест 1: Корректный алгоритм должен выполняться успешно.
@@ -68,11 +23,11 @@ namespace CodeBreaker.Tests
         public async Task ExecuteAsync_ValidAlgorithm_ReturnsSuccess()
         {
             // Arrange (Подготовка)
-            var validCode = "public int Solve(int a, int b) { return a + b; }";
+            var validCode = "return a + b;";
             var request = new SandboxRequest(
                 PlayerCode: validCode,
                 MethodSignature: "int Solve(int a, int b)",
-                SampleTests: new List<TestCaseDto> { new TestCaseDto("{\"a\":1, \"b\":2}", "3") },
+                SampleTests: new List<TestCaseDto> { new TestCaseDto("[1,2]", "3") },
                 HiddenTests: new List<TestCaseDto>(),
                 TimeLimitMs: 3000
             );
@@ -94,11 +49,11 @@ namespace CodeBreaker.Tests
         public async Task ExecuteAsync_InfiniteLoop_ReturnsTimeoutError()
         {
             // Arrange
-            var infiniteLoopCode = "public void Solve() { while(true) { } }";
+            var infiniteLoopCode = "public class Solution { public void Solve() { while(true) { } } }";
             var request = new SandboxRequest(
                 PlayerCode: infiniteLoopCode,
                 MethodSignature: "void Solve()",
-                SampleTests: new List<TestCaseDto>(),
+                SampleTests: [new TestCaseDto("[]", "null")],
                 HiddenTests: new List<TestCaseDto>(),
                 TimeLimitMs: 1000 // Лимит 1 секунда для теста
             );
@@ -112,8 +67,22 @@ namespace CodeBreaker.Tests
             Assert.Contains("время", result.Message, StringComparison.OrdinalIgnoreCase);
         }
 
+        [Fact]
+        public async Task HiddenOutcome_HidesAllValues()
+        {
+            var request = new SandboxRequest("return x;", "int Solve(int x)", [],
+                [new TestCaseDto("[101]", "202")]);
+            var report = await _executor.ExecuteAsync(request, CancellationToken.None);
+            Assert.Equal("WrongAnswer", report.Status);
+            var outcome = Assert.Single(report.Outcomes);
+            Assert.True(outcome.IsHidden);
+            Assert.Null(outcome.Input);
+            Assert.Null(outcome.ActualOutput);
+            Assert.Null(outcome.ExpectedOutput);
+        }
+
         /// <summary>
-        /// Тест 3: Использование System.IO.File.Delete должно блокироваться.
+        /// Тест 3: Использование System.IO должно блокироваться.
         /// </summary>
         [Fact]
         public async Task ExecuteAsync_ForbiddenApi_ReturnsSecurityViolation()
@@ -121,7 +90,7 @@ namespace CodeBreaker.Tests
             // Arrange
             var maliciousCode = @"
                 using System.IO;
-                public void Solve() { File.Delete(""test.txt""); }";
+                public void Solve() {  }";
 
             var request = new SandboxRequest(
                 PlayerCode: maliciousCode,
@@ -137,7 +106,7 @@ namespace CodeBreaker.Tests
             // Assert
             Assert.False(result.Success, "Выполнение должно быть заблокировано.");
             Assert.Equal("SecurityViolation", result.Status);
-            Assert.Contains("запрещенный", result.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("запрещ", result.Message, StringComparison.OrdinalIgnoreCase);
         }
     }
 }

@@ -1,92 +1,86 @@
 using System.Windows;
-using System.Windows.Media;
-using CodeBreaker.Client.Room;
+using System.Windows.Input;
+using System.Windows.Media.Animation;
+using CodeBreaker.Shared.Models;
 
 namespace CodeBreaker.Client.Views;
 
 public partial class RoomWindow
 {
-    private readonly RoomSamplesController _samplesController = new();
-    private bool _isBoardOverlayOpen;
-    private bool _canCloseBoardOverlay = true;
+    private bool pinned;
+    private bool open;
+    private int boardVersion;
 
-    public void ApplyModeHeader(string gameMode, string badgeText, bool isFrozen)
+    private void KeyPressed(object sender, KeyEventArgs e)
     {
-        _samplesController.SetModeHeader(gameMode, badgeText, isFrozen);
-
-        if (FindName("ModeBadgeText") is System.Windows.Controls.TextBlock badge)
-            badge.Text = _samplesController.ModeBadgeText;
-
-        if (FindName("ModeBadgeBorder") is System.Windows.Controls.Border border)
-            border.Background = (Brush)new BrushConverter().ConvertFromString(_samplesController.ModeAccentHex)!;
-
-        if (FindName("FreezeBadge") is UIElement freeze)
-            freeze.Visibility = isFrozen ? Visibility.Visible : Visibility.Collapsed;
+        if (Keyboard.Modifiers != ModifierKeys.None) return;
+        if (e.Key == Key.Escape && open)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) ShowBoard(false);
+        }
+        else if (e.Key == Key.OemTilde || e.Key == Key.Tab && !CodeEditor.IsKeyboardFocusWithin)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) Toggle();
+        }
     }
 
-    public void SetCheckButtonsBusy(bool isSampleRun, bool isBusy)
+    private void BoardClick(object sender, RoutedEventArgs e) => Toggle();
+    private void Toggle() => ShowBoard(!open);
+
+    private void ShowBoard(bool visible)
     {
-        if (isBusy)
-            _samplesController.BeginCheck(isSampleRun);
-
-        if (FindName("RunSamplesButton") is UIElement runBtn)
-            runBtn.IsEnabled = !isBusy;
-
-        if (FindName("SubmitCodeButton") is UIElement submitBtn)
-            submitBtn.IsEnabled = !isBusy;
-
-        if (FindName("CheckStatusText") is System.Windows.Controls.TextBlock status)
-            status.Text = _samplesController.LastStatusText;
+        if (!visible && pinned) return;
+        boardVersion++;
+        open = visible;
+        CodingWorkspace.Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
+        Board.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        BoardButton.Content = visible ? "К задаче  ·  Esc" : "Ход матча  ·  Ё";
+        BoardButton.IsEnabled = !pinned;
+        if (visible) Board.Focus();
+        else Dispatcher.InvokeAsync(CodeEditor.FocusEditor);
     }
 
-    public void RenderSampleResults(string status, string message, IEnumerable<RoomTestCaseView> items)
+    private void Solved(string name, int level)
     {
-        _samplesController.ApplySampleResults(status, message, items);
-        RefreshBottomLists();
+        Log($"{name} решил задачу {level}");
+        if (name != hub.Name)
+            BoardButton.BeginAnimation(OpacityProperty, new DoubleAnimation(1, .45, TimeSpan.FromSeconds(.4))
+                { AutoReverse = true, RepeatBehavior = new RepeatBehavior(3), FillBehavior = FillBehavior.Stop });
     }
 
-    public void RenderSubmitResults(string status, string message, IEnumerable<RoomTestCaseView> items)
+    private void TimerChanged(MatchTimerDto timer)
     {
-        _samplesController.ApplySubmitResults(status, message, items);
-        RefreshBottomLists();
-    }
-
-    public void SetModeBoardOverlayVisible(bool isOpen, bool canClose = true)
-    {
-        _isBoardOverlayOpen = isOpen;
-        _canCloseBoardOverlay = canClose;
-
-        if (FindName("CodingWorkspace") is UIElement coding)
-            coding.Visibility = isOpen ? Visibility.Collapsed : Visibility.Visible;
-
-        if (FindName("ModeBoardOverlay") is UIElement overlay)
-            overlay.Visibility = isOpen ? Visibility.Visible : Visibility.Collapsed;
-
-        if (!isOpen)
-            FocusMonacoEditor();
-    }
-
-    public bool TryCloseModeBoardOverlay()
-    {
-        if (!_isBoardOverlayOpen || !_canCloseBoardOverlay)
-            return false;
-
-        SetModeBoardOverlayVisible(false, canClose: true);
-        return true;
-    }
-
-    private void RefreshBottomLists()
-    {
-        if (FindName("ResultsList") is System.Windows.Controls.ItemsControl results)
-            results.ItemsSource = _samplesController.Results;
-
-        if (FindName("FeedList") is System.Windows.Controls.ItemsControl feed)
-            feed.ItemsSource = _samplesController.Feed;
-    }
-
-    private void FocusMonacoEditor()
-    {
-        if (FindName("MonacoWebView") is UIElement webView)
-            webView.Focus();
+        if (state == null) return;
+        state = state with { Timer = timer };
+        if (open && state.Players.Any(p => p.ReconnectUntil != null)) Board.Render(state);
+        var me = Me;
+        int rank = state.Players.ToList().FindIndex(p => p.Name == hub.Name) + 1;
+        string time = $"{timer.RemainingSeconds / 60:00}:{timer.RemainingSeconds % 60:00}";
+        if (state.Settings.Unlimited && state.Settings.Mode == GameMode.Race) time = "∞";
+        var duel = state.Bracket?.LastOrDefault(d => d.Left == hub.Name || d.Right == hub.Name);
+        var stage = duel?.Bronze == true ? "За 3-е место" :
+            state.Bracket?.Count(d => !d.Bronze && d.Round == timer.RoundNumber) == 1
+                ? "ФИНАЛ" : $"Раунд {timer.RoundNumber}";
+        var mode = state.Settings.Mode;
+        Badge.Text = !timer.IsRunning ? $"{mode}   ·   {state.Players.Count} игроков   ·   {(state.Finished ? "Матч завершён" : "Ожидание старта")}" :
+            mode switch
+            {
+                GameMode.Blitz => $"Блиц   ·   Раунд {timer.RoundNumber}/{state.TotalLevels}   ·   {time}   ·   {me?.Score} очков   #{rank} {(me?.Spectating == true ? "✓ Сдал" : "")}",
+                GameMode.Sprint => $"Спринт   ·   {time}   ·   Решено {me?.Solved}   +{me?.PenaltySeconds / 60} мин   #{rank}",
+                GameMode.BattleRoyale => $"{stage}   ·   {duel?.Left} / {duel?.Right ?? "проход"}   ·   {time} {(pinned ? "· Наблюдение" : "")}",
+                _ => $"Гонка   ·   Ур. {me?.CurrentLevel}/{state.TotalLevels}   ·   #{rank} из {state.Players.Count}   ·   {time}   ·   Лидер {state.Players.FirstOrDefault()?.Solved}/{state.TotalLevels}"
+            };
+        ClockBar.Maximum = Math.Max(1, timer.TotalSeconds);
+        ClockBar.Value = timer.RemainingSeconds;
+        Badge.Foreground = ClockBar.Foreground = CreateBrush(mode switch
+        {
+            GameMode.Blitz => timer.RemainingSeconds <= 30 ? "#F87171" : "#A78BFA",
+            GameMode.Sprint => "#FB923C",
+            GameMode.BattleRoyale => "#F59E0B",
+            _ => "#60A5FA"
+        });
+        Freeze.Visibility = timer.IsBoardFrozen ? Visibility.Visible : Visibility.Collapsed;
     }
 }
