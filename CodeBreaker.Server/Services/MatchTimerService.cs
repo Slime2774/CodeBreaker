@@ -141,6 +141,7 @@ public sealed class MatchTimerService(
                     changed = true;
                 }
                 if (room.Players.IsEmpty) { RemoveRoom(roomId); continue; }
+                if (changed) room.Game.AdvanceBlitzIfSolved(room, state, now);
                 if (!state.IsRunning && !changed) continue;
                 if (state.IsRunning && state.GetRemainingSeconds(now) <= 0)
                 {

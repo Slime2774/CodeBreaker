@@ -20,6 +20,7 @@ public sealed class MatchEngine
     public void Start(Room room, RoomMatchState state, DateTimeOffset now)
     {
         Number++;
+        room.RoundNumber = state.RoundNumber;
         Started = now;
         Finished = false;
         frozen = null;
@@ -110,13 +111,25 @@ public sealed class MatchEngine
             Bracket[index] = Bracket[index] with { Winner = p.Name };
             Advance(room, state, now, false);
         }
-        else if (mode == GameMode.Blitz) p.Spectating = true;
+        else if (mode == GameMode.Blitz)
+        {
+            p.Spectating = true;
+            AdvanceBlitzIfSolved(room, state, now);
+        }
         else if (p.CurrentLevel < room.Settings.LevelCount) p.CurrentLevel++;
         else
         {
             p.IsFinished = true;
             if (mode == GameMode.Race) Finish(room, state);
         }
+    }
+
+    public void AdvanceBlitzIfSolved(Room room, RoomMatchState state, DateTimeOffset now)
+    {
+        // A reserved seat still belongs to the round until the reconnect deadline.
+        if (state.IsRunning && room.Settings.Mode == GameMode.Blitz && !room.Players.IsEmpty &&
+            room.Players.Values.All(player => player.Spectating))
+            Advance(room, state, now, false);
     }
 
     public void Withdraw(Room room, RoomMatchState state, string name, DateTimeOffset now)
@@ -186,8 +199,8 @@ public sealed class MatchEngine
         }
         else if (room.Settings.Mode == GameMode.Blitz && state.RoundNumber < room.Settings.LevelCount)
         {
-            state.RoundNumber++;
-            state.EndsAtUtc = now.AddSeconds(state.DurationSec);
+            room.RoundNumber = ++state.RoundNumber;
+            room.MatchEndsAtUtc = state.EndsAtUtc = now.AddSeconds(state.DurationSec);
             foreach (var p in room.Players.Values)
             {
                 p.CurrentLevel = state.RoundNumber;
