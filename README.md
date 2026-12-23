@@ -1,97 +1,113 @@
-# Курсовая работа — CodeBreaker v3.0 («Взлом алгоритмов»)
+![CodeBreaker — соревнования по программированию на C#](docs/codebreaker.svg)
 
-Многопользовательская соревновательная платформа для решения алгоритмических задач на C# с изолированной серверной песочницей, связью в реальном времени по SignalR и десктопным клиентом на WPF с Monaco Editor (WebView2)[cite: 2, 3, 4].
+<div align="center">
 
-## Состав решения (`CodeBreaker.sln` / `CodeBreaker.slnx`)
+**4 режима**　·　**18 задач**　·　**до 16 игроков**　·　**Windows**
 
-- **CodeBreaker.Shared** (`net8.0`) — единые DTO, модели тестов, интерфейсы SignalR-хаба и песочницы[cite: 3, 7].
-- **CodeBreaker.Server** (`net8.0`) — авторитетный сервер ASP.NET Core / SignalR (`GameHub`, комнаты, кулдауны, загрузка и самопроверка `levels.json`, оркестрация проверок)[cite: 3, 4, 10].
-- **CodeBreaker.Sandbox** (`net8.0`) — статический анализатор кода (Roslyn AST), контроллер процессов и маскировка отчётов по правилу `S-05`[cite: 3, 4, 5, 10, 11].
-- **CodeBreaker.Sandbox.Worker** (`net8.0`) — изолированный консольный воркер для запуска кода игрока с контролем времени и памяти[cite: 3, 4, 5].
-- **CodeBreaker.Client** (`net8.0-windows`) — WPF-клиент с `LoginWindow`, `RoomWindow`, тёмной темой (`Themes/DarkTheme.xaml`) и Monaco Editor через WebView2[cite: 3, 4, 5, 15].
-- **CodeBreaker.Tests** — модульные и security-тесты (xUnit, включая проверки `S-01`–`S-04`)[cite: 5, 9, 14, 18].
+[Играть вдвоём](#первая-игра)　·　[Правила](#режимы)　·　[Как вернуться](#возврат-в-матч)　·　[Разработчикам](#разработка)
 
----
+</div>
 
-## Серверная часть (`CodeBreaker.Server`)
+В **CodeBreaker** вы с друзьями решаете алгоритмические задачи на C# в одной комнате. Пишите код в редакторе Monaco, запускайте примеры и отправляйте решение на скрытые тесты. На табло сразу видно, кто вышел вперёд. После матча можно сравнить решения и сыграть реванш.
 
-### Архитектура и взаимодействие
+> [!IMPORTANT]
+> Это руководство для [ветки **dev**](https://github.com/Slime2774/CodeBreaker/tree/dev). В GitHub Desktop выберите **Current branch → dev → Pull origin**. Обоим игрокам нужна одна версия игры. После обновления закройте старые окна клиента и сервера и запустите их заново из исходников.
 
-- **Хаб:** `GameHub : Hub<IGameHubClient>` (`CreateRoom`, `JoinRoom`, `SubmitCode`, `LeaveRoom`) и события `RoomStateUpdated`, `PlayerSolvedLevel`[cite: 4, 7, 9, 10].
-- **Состояние:** потокобезопасные словари (`ConcurrentDictionary`) для комнат, игроков (`CurrentLevel`, `Attempts`, `LastSubmitTime`) и очистки пустых комнат[cite: 4, 9, 11].
-- **Пайплайн `SubmitCode`:**
-  - Проверка сессии, кулдауна (не менее 2 секунд) и размера кода (до 10 240 байт / 10 КБ)[cite: 4, 5, 10].
-  - Проверка через Roslyn AST (`S-01`, `S-02`), компиляция и запуск `Sandbox.Worker` (`TimeLimitMs` по умолчанию 3000 мс, макс. 5000 мс; `WorkingSet64 <= 128 МБ` с проверкой каждые 50 мс)[cite: 4, 5, 10, 11].
-  - Маскировка скрытых тестов по правилу `S-05` (`IsHidden = true`, скрытие входа и ожидаемого ответа для `HiddenTests`)[cite: 5, 10, 11].
-  - При успехе — инкремент `CurrentLevel`, выдача следующего `LevelDto` отправителю и рассылка обновлений комнате; при ошибке диагностика уходит только отправителю[cite: 4, 10, 11].
+## Первая игра
 
-```text
-[CodeBreaker.Client (WPF + WebView2/Monaco)]
-        |  SignalR (WebSockets, withAutomaticReconnect)
-        v
-[CodeBreaker.Server (ASP.NET Core 8.0, GameHub)]
-   |          |
-   |          +--> levels.json (загрузка + самопроверка TargetAlgorithm при старте)
-   v
-[CodeBreaker.Sandbox] ---> [CodeBreaker.Sandbox.Worker (изолированный процесс)]
+Для запуска из исходников нужны Windows, [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) и [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Все команды выполняются в PowerShell из папки с `CodeBreaker.slnx`.
+
+```powershell
+git clone --branch dev https://github.com/Slime2774/CodeBreaker.git
+cd CodeBreaker
 ```
 
-### Схема `levels.json`
+### На одном компьютере
 
-При старте сервер прогоняет `TargetAlgorithm` по всем тестам уровня; клиенту отправляются только `LevelId`, `Title`, `Description`, `MethodSignature`, `StarterCode` и `SampleTests` (`TargetAlgorithm` и `HiddenTests` наружу не отдаются)[cite: 4, 5, 6, 10].
+1. В первом терминале запустите сервер. Профиль `http` предназначен только для локальной игры с доверенным кодом.
 
-```json
-[
-  {
-    "LevelId": 1,
-    "Title": "Сумма двух чисел",
-    "Description": "Верните сумму двух целых чисел a и b.",
-    "MethodSignature": "public static int Solve(int a, int b)",
-    "StarterCode": "public static int Solve(int a, int b)\n{\n    // Ваш код\n    return 0;\n}",
-    "SampleTests": [
-      { "InputJson": "[1, 2]", "ExpectedOutputJson": "3" }
-    ],
-    "HiddenTests": [
-      { "InputJson": "[100, -40]", "ExpectedOutputJson": "60" }
-    ],
-    "TargetAlgorithm": "public static int Solve(int a, int b) => a + b;",
-    "TimeLimitMs": 3000,
-    "MemoryLimitMb": 128
-  }
-]
+   ```powershell
+   dotnet run --project CodeBreaker.Server -c Release --launch-profile http
+   ```
+
+2. Дождитесь проверки 18 задач и строки `Now listening on`. Откройте [страницу состояния](http://localhost:5000/health). В ответе должно быть `"status":"ok"`.
+3. В двух отдельных терминалах запустите по экземпляру клиента.
+
+   ```powershell
+   dotnet run --project CodeBreaker.Client -c Release
+   ```
+
+4. Оставьте адрес `http://localhost:5000`, укажите разные имена и нажмите **Войти в лобби**. Первый игрок создаёт комнату. Второй выбирает её в списке или вводит код из шести символов. Когда оба в комнате, создатель нажимает **Начать матч**.
+
+### На двух компьютерах
+
+Для игры из разных сетей ведущему понадобится Docker Desktop в режиме Linux-контейнеров. Второму игроку достаточно клиента и доступа к серверу. Ниже приведён вариант для двух компьютеров с настроенным Tailscale.
+
+1. **Ведущий** запускает Docker Desktop и выполняет две команды.
+
+   ```powershell
+   docker build -t codebreaker-sandbox-worker:v4 .
+   dotnet run --project CodeBreaker.Server -c Release --no-launch-profile -- --urls http://127.0.0.1:5000 --Sandbox:Mode=Docker --Sandbox:StartupGraceMs=12000
+   ```
+
+2. **Ведущий** проверяет [локальный сервер](http://127.0.0.1:5000/health), открывает второй терминал и запускает `tailscale serve 5000`. Передаёт другу полный адрес вида `https://host.example.ts.net` и оставляет оба окна открытыми.
+3. **Второй игрок** добавляет к полученному адресу `/health` и проверяет ответ в браузере. В поле **Адрес сервера** вставляет адрес **без** `/health`. Ведущий подключается к `http://127.0.0.1:5000`. Дальше оба входят в одну комнату.
+
+## Режимы
+
+| Режим | Как победить | Настройки |
+| :--- | :--- | :--- |
+| **Гонка** | Первым решить весь набор | Укажите 0 минут для игры без таймера |
+| **Спринт** | Решить больше задач за 15 минут. При равенстве важен штраф | Можно скрыть изменения табло на последние 2 минуты |
+| **Блиц** | Набрать больше очков. Чем раньше сдана задача, тем выше награда | 3–5 раундов по 3–5 минут |
+| **Battle Royale** | Выиграть серию дуэлей в турнирной сетке | От 2 до 16 игроков, число участников должно быть чётным |
+
+В каталоге по шесть задач каждого уровня. Начните с палиндрома на **Easy**, попробуйте слияние интервалов на **Medium** или реализуйте LRU-кэш на **Hard**. Режим **Mix** объединяет все три уровня.
+
+| Действие | Управление |
+| --- | --- |
+| Проверить открытые тесты без штрафа | **Запустить примеры** |
+| Отправить решение на полную проверку | **Ctrl + Enter** |
+| Открыть или закрыть табло | **Ё** или клавиша обратной кавычки |
+| Вернуться из табло к редактору | **Esc** |
+
+## Возврат в матч
+
+Сервер сохраняет место **на 60 секунд** после выхода из активного матча или потери связи. Игровое время продолжает идти.
+
+1. При повторном запуске используйте тот же профиль Windows, ник и адрес сервера.
+2. В лобби найдите комнату с пометкой **Можно вернуться**. Нажмите **Вернуться в матч** или введите прежний код.
+3. Продолжайте с текущей задачи. Очки и результаты отправок сохраняются. Несохранённый текст в редакторе после закрытия окна может быть потерян.
+
+Код комнаты сам по себе не даёт права занять чужое место. Клиент хранит ключ возврата в профиле Windows. После окончания матча, перезапуска сервера или истечения минуты место становится недоступным.
+
+## Разработка
+
+| Компонент | Назначение |
+| --- | --- |
+| `CodeBreaker.Client` | Клиент WPF, редактор Monaco в WebView2, лобби и табло |
+| `CodeBreaker.Server` | ASP.NET Core, SignalR, комнаты, таймеры, история матчей в SQLite |
+| `CodeBreaker.Shared` | Контракты клиента и сервера, модели данных |
+| `CodeBreaker.Sandbox` и `CodeBreaker.Sandbox.Worker` | Анализ кода Roslyn и выполнение проверок |
+| `CodeBreaker.Tests`, `LevelValidator`, `TestClient` | Модульные тесты, проверка каталога и сценарий игры вдвоём |
+
+<details>
+<summary><strong>Сборка и тестирование</strong></summary>
+
+```powershell
+dotnet build CodeBreaker.slnx -c Release
+dotnet test CodeBreaker.slnx -c Release --no-build
+dotnet run --project CodeBreaker.LevelValidator -c Release --no-build -- --path CodeBreaker.Server/levels.json --load
 ```
 
-### Добавление нового уровня
+Для сквозной проверки запустите локальный сервер, затем выполните команду ниже. Сценарий записывает тестовый матч в его базу данных.
 
-1. Добавьте объект с уникальным `LevelId` в `levels.json`[cite: 4, 10, 13].
-2. Заполните `Title`, `Description`, `MethodSignature`, `StarterCode` и согласованный `TargetAlgorithm`[cite: 4, 10, 13].
-3. Заполните `SampleTests` и `HiddenTests` в формате JSON-строк (`InputJson`, `ExpectedOutputJson`)[cite: 4, 6, 10, 13].
-4. При необходимости настройте `TimeLimitMs` (до 5000 мс) и `MemoryLimitMb` (по умолчанию 128)[cite: 4, 5, 10, 13].
-5. Перезапустите сервер и убедитесь, что стартовая самопроверка `TargetAlgorithm` прошла[cite: 4, 10, 13].
-
----
-
-## Клиентская часть (`CodeBreaker.Client`)
-
-- **Тёмная тема (`Themes/DarkTheme.xaml`):** единая палитра для `LoginWindow` и `RoomWindow`, согласованная с `vs-dark` в Monaco Editor[cite: 4, 11, 12, 15].
-- **Безопасность WebView2 (`S-07`):** локальный Monaco монтируется через `https://monaco.local/` (`SetVirtualHostNameToFolderMapping`), доступ к `file://`, DevTools и внешние навигации отключены[cite: 4, 5, 10].
-- **UX редактора:** тема `vs-dark`, режим `csharp`, подстановка `StarterCode` при смене уровня (с защитой от потери несохранённых правок) и индикатор состояния SignalR в шапке[cite: 11, 12].
-
----
-
-## Проверка сборки и запуск
-
-Требования для чистой машины: **.NET SDK** (с поддержкой WPF/Windows Desktop для клиента) и **Microsoft Edge WebView2 Runtime**[cite: 2, 4, 15].
-
-```bash
-# Сборка и тесты всего решения (используйте CodeBreaker.sln или CodeBreaker.slnx)
-dotnet restore
-dotnet build -c Release --no-restore
-dotnet test -c Release --no-build
-
-# Запуск сервера
-dotnet run --project CodeBreaker.Server -c Release
-
-# Запуск WPF-клиента
-dotnet run --project CodeBreaker.Client -c Release
+```powershell
+dotnet run --project CodeBreaker.TestClient -c Release --no-build -- --smoke http://localhost:5000/gamehub
 ```
+
+</details>
+
+Сервер сохраняет отправленный код. Ник используется для статистики без регистрации. Создатель комнаты решает, разрешать ли просмотр принятых решений соперников.
+
+[Исходники v4](https://github.com/Slime2774/CodeBreaker/tree/dev) · [Руководство игрока](https://github.com/Slime2774/CodeBreaker/blob/dev/CodeBreaker.Client/README.md) · [Каталог задач](https://github.com/Slime2774/CodeBreaker/blob/dev/CodeBreaker.Server/levels.json) · [Сборки и тесты](https://github.com/Slime2774/CodeBreaker/actions)
