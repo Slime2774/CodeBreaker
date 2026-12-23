@@ -114,6 +114,9 @@ public partial class RoomWindow : Window
         if (old?.Finished == true) Log("Начался реванш");
         if (next.Settings.Mode == GameMode.Blitz && round && !restart)
         {
+            Connection.Text = $"Блиц · раунд {next.Timer.RoundNumber}";
+            ResultMessageText.Text = ResultStatusBadgeText.Text = ResultTestsCounterText.Text = "";
+            TestResultsListBox.ItemsSource = null;
             ShowBoard(true);
             _ = HideAfterRound(boardVersion);
         }
@@ -166,10 +169,13 @@ public partial class RoomWindow : Window
         Buttons();
         Connection.Text = samples ? "Проверяем примеры…" : "Проверяем решение…";
         var number = state?.MatchNumber;
+        var submittedRound = state?.Timer.RoundNumber;
         try
         {
             var result = samples ? await hub.SamplesAsync(code) : await hub.SubmitCodeAsync(code);
             if (closed || state?.MatchNumber != number) return;
+            // A teammate can finish the round before our submission response arrives.
+            if (state?.Settings.Mode == GameMode.Blitz && state.Timer.RoundNumber != submittedRound) return;
             RenderSubmissionResult(result);
             Connection.Text = samples ? "Примеры · без штрафа" : result.Status;
             if (!samples && result.Success)

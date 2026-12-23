@@ -95,6 +95,41 @@ public sealed class MatchEngineTests
         Assert.Equal(1, room.ToDto(3).Players.First().Solved);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void Blitz_LastAcceptedSubmissionStartsFullRoundOrFinishes(int count)
+    {
+        var (room, state) = Match(GameMode.Blitz, count);
+        for (int round = 1; round <= 3; round++)
+        {
+            var now = Now.AddSeconds(10 * round);
+            var deadline = state.EndsAtUtc;
+            var last = room.Players["p0"];
+            foreach (var player in room.Players.Values.Where(p => p != last))
+                room.Game.Record(room, state, player, round, "ok", true, "Accepted", now);
+            room.Game.Record(room, state, last, round, "", false, "WrongAnswer", now);
+            Assert.Equal(round, state.RoundNumber);
+            Assert.Equal(deadline, state.EndsAtUtc);
+            Assert.False(room.Game.Finished);
+            room.Game.Record(room, state, last, round, "ok", true, "Accepted", now);
+            Assert.All(room.Players.Values, p => Assert.Equal(round, p.SolvedCount));
+            if (round == 3) break;
+            Assert.Equal(round + 1, state.RoundNumber);
+            Assert.Equal(now.AddSeconds(state.DurationSec), state.EndsAtUtc);
+            Assert.Equal(round == 2, state.IsFrozen(now));
+            Assert.All(room.Players.Values, p =>
+            {
+                Assert.Equal(round + 1, p.CurrentLevel);
+                Assert.False(p.Spectating);
+                Assert.Equal(0, p.WrongAttempts);
+            });
+        }
+        Assert.True(room.Game.Finished);
+        Assert.False(state.IsRunning);
+        Assert.Null(state.EndsAtUtc);
+    }
+
     [Fact]
     public void Blitz_AdvancesEveryoneAndFreezesFinalRound()
     {

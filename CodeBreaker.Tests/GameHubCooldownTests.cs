@@ -91,6 +91,30 @@ public sealed class GameHubCooldownTests
     }
 
     [Fact]
+    public async Task Blitz_ReservedPlayerBlocksEarlyAdvanceOnlyUntilSeatExpires()
+    {
+        var manager = new RoomManager();
+        var (hub, timer) = CreateHub(manager, new FakeSandboxExecutor());
+        var created = await hub.CreateRoomWithSettings("Alice", new(Mode: GameMode.Blitz));
+        var id = created.RoomState!.RoomId;
+        var room = manager.GetRoom(id)!;
+        room.LevelIds = [1, 2, 3];
+        room.Settings = room.Settings with { LevelCount = 3 };
+        manager.JoinRoom(id, "conn-2", "Bob");
+        await hub.StartMatch(id);
+        var now = DateTimeOffset.UtcNow;
+        Assert.True(manager.ReserveSeat(room, "conn-2", now));
+        Assert.True((await hub.SubmitCode("ok")).Success);
+        var state = timer.GetState(id)!;
+        await timer.ProcessTickAsync(now.AddSeconds(59));
+        Assert.Equal(1, state.RoundNumber);
+        await timer.ProcessTickAsync(now.AddMinutes(1));
+        Assert.Equal(2, state.RoundNumber);
+        Assert.Equal(2, Assert.Single(room.Players.Values).CurrentLevel);
+        Assert.Equal(state.DurationSec, state.GetRemainingSeconds(now.AddMinutes(1)));
+    }
+
+    [Fact]
     public async Task SubmitCode_WhenTimerExpired_ReturnsTimeExpired()
     {
         var roomManager = new RoomManager();
