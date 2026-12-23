@@ -3,6 +3,7 @@ using CodeBreaker.Server.Data;
 using CodeBreaker.Server.Hubs;
 using CodeBreaker.Server.Services;
 using CodeBreaker.Shared.Contracts;
+using CodeBreaker.Shared.Models;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -34,7 +35,13 @@ using (var scope = app.Services.CreateScope())
     await levelLoader.InitializeAsync();
 }
 
-app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+app.Logger.LogInformation("CodeBreaker {Version} · возврат в матч {Seconds} с", MatchReturn.Version, MatchReturn.Seconds);
+app.MapGet("/health", () => Results.Ok(new
+{
+    status = "ok",
+    version = MatchReturn.Version,
+    returnSeconds = MatchReturn.Seconds
+}));
 app.MapHub<GameHub>("/gamehub");
 
 app.Run();

@@ -141,6 +141,8 @@ public partial class RoomWindow : Window
         if (closed) return;
         StartButton.Visibility = state?.Host == hub.Name && state.Timer.IsRunning == false ?
             Visibility.Visible : Visibility.Collapsed;
+        LeaveButton.Content = state?.Timer.IsRunning == true
+            ? $"В лобби · возврат {MatchReturn.Seconds} с" : "Выйти";
         StartButton.Content = state?.Finished == true ? "Реванш" : "Начать матч";
         var enabled = !busy && !completed && hub.IsConnected && levelId > 0 &&
             state?.Timer.IsRunning == true && Me is { Spectating: false, IsFinished: false };

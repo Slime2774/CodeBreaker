@@ -64,7 +64,12 @@ public sealed class NavigationService : INavigationService
 
         var isTransitioning = false;
 
-        lobby.RefreshRoomsRequested += () => _hubClient.GetOpenRoomsAsync(lobby.PlayerName);
+        lobby.RefreshRoomsRequested += async () =>
+        {
+            var rooms = await _hubClient.GetOpenRoomsAsync(lobby.PlayerName);
+            lobby.ShowServerWarning(_hubClient is GameHubClient { ReturnUnavailable: true });
+            return rooms;
+        };
         lobby.JoinRoomRequested += roomId =>
         {
             CurrentPlayerName = lobby.PlayerName;

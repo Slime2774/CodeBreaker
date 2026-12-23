@@ -92,7 +92,24 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <TextBlock Grid.Row="0" Text="Открытые комнаты" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10" />
+                    <StackPanel Grid.Row="0">
+                        <TextBlock Text="Доступные комнаты" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                        <TextBlock x:Name="ServerWarning" Visibility="Collapsed" Foreground="#FBBF24"
+                                   TextWrapping="Wrap" Margin="0,0,0,10"
+                                   Text="Возврат недоступен. Попросите ведущего пересобрать и перезапустить сервер из dev."/>
+                        <Border x:Name="ReturnCard" Visibility="Collapsed" Padding="12" Margin="0,0,0,12"
+                                Background="#103532" BorderBrush="#21776B" BorderThickness="1" CornerRadius="8">
+                            <DockPanel>
+                                <Button x:Name="ReturnButton" DockPanel.Dock="Right" Content="Вернуться в матч"
+                                        Click="ReturnButton_Click" Cursor="Hand" FontWeight="SemiBold"
+                                        Background="#5EEAD4" Foreground="#052E2B" Padding="12,8" BorderThickness="0"/>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock x:Name="ReturnTitle" FontWeight="SemiBold" Foreground="#CCFBF1"/>
+                                    <TextBlock x:Name="ReturnTime" Margin="0,3,0,0" Foreground="#99F6E4" FontSize="13"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                    </StackPanel>
 
                     <ListView x:Name="OpenRoomsList"
                               Grid.Row="1"

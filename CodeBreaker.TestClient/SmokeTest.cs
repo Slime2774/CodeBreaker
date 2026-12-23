@@ -18,6 +18,14 @@ internal static class SmokeTest
         var other = await b.InvokeAsync<JoinRoomResponse>("JoinRoom", id, "Bob" + suffix);
         if (!other.Success) throw new Exception(other.ErrorMessage);
         await a.InvokeAsync("StartMatch", id);
+        await b.InvokeAsync("LeaveRoom");
+        var tickets = new Dictionary<string, string> { [id] = other.ResumeToken! };
+        var seat = (await b.InvokeAsync<OpenRoomDto[]>("GetReturnRooms", tickets)).Single();
+        if (seat.RoomId != id || seat.ReturnSeconds is not (>= 1 and <= MatchReturn.Seconds))
+            throw new Exception("Missing return seat");
+        var resumed = await b.InvokeAsync<JoinRoomResponse>("ResumeRoom", id, other.ResumeToken!);
+        if (!resumed.Success || resumed.RoomState?.Players.Count != 2 || resumed.CurrentLevel?.LevelId != 1)
+            throw new Exception("Match return failed");
         const string solution = "public class Solution { public bool Solve(string s) { var a=s.Replace(\" \",\"\").ToLowerInvariant();return a.SequenceEqual(a.Reverse()); } }";
         var sample = await a.InvokeAsync<SubmissionResultDto>("RunSamples", solution);
         if (!sample.Success || sample.Outcomes.Count != 2) throw new Exception(sample.Message);
@@ -33,6 +41,6 @@ internal static class SmokeTest
         if ((await a.InvokeAsync<LevelDto>("GetCurrentLevel")).LevelId != 1) throw new Exception("Rematch failed");
         await b.InvokeAsync("LeaveRoom");
         await a.InvokeAsync("LeaveRoom");
-        Console.WriteLine("OK: SignalR, samples, submit, podium, SQLite, rematch.");
+        Console.WriteLine("OK: SignalR, match return, samples, submit, podium, SQLite, rematch.");
     }
 }

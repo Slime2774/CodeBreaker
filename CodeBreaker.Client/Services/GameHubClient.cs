@@ -91,13 +91,25 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
     public event Action<RoomStateV4Dto>? Updated;
     public event Action<MatchTimerDto>? Tick;
 
+    public bool ReturnUnavailable { get; private set; }
+
     public async Task<IReadOnlyList<OpenRoomItem>> GetOpenRoomsAsync(string playerName, CancellationToken ct = default)
     {
         await ConnectAsync(ct);
         var rooms = await GetConnection().InvokeAsync<OpenRoomDto[]>("GetOpenRooms", ct);
         var saved = tickets.Read(_hubUri, playerName);
-        OpenRoomDto[] returning = saved.Count == 0 ? [] :
-            await GetConnection().InvokeAsync<OpenRoomDto[]>("GetReturnRooms", saved, ct);
+        OpenRoomDto[] returning = [];
+        try
+        {
+            // Probe even on first login so an outdated host is visible before a match starts.
+            returning = await GetConnection().InvokeAsync<OpenRoomDto[]>(
+                nameof(IGameHubServer.GetReturnRooms), saved, ct);
+            ReturnUnavailable = false;
+        }
+        catch (Microsoft.AspNetCore.SignalR.HubException)
+        {
+            ReturnUnavailable = true;
+        }
         return returning.Concat(rooms).Select(r => new OpenRoomItem(r.RoomId, r.Mode.ToString(), r.Difficulty,
             r.PlayersCount, r.MaxPlayers, r.ReturnSeconds.HasValue ? "Можно вернуться" : "Ожидание",
             r.ReturnSeconds is int seconds ? DateTimeOffset.UtcNow.AddSeconds(seconds) : null)).ToArray();
@@ -245,7 +257,7 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
         var connection = GetConnection();
         roomId = roomId.Trim().ToUpperInvariant();
         JoinRoomResponse? resume = null;
-        if (tickets.Read(_hubUri, playerName).TryGetValue(roomId, out var token))
+        if (!ReturnUnavailable && tickets.Read(_hubUri, playerName).TryGetValue(roomId, out var token))
             resume = await connection.InvokeAsync<JoinRoomResponse>(nameof(IGameHubServer.ResumeRoom), roomId, token, ct);
 
         // A previous visit to a waiting room can also leave a cached ticket.

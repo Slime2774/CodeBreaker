@@ -4,10 +4,11 @@
     xmlns:controls="clr-namespace:CodeBreaker.Client.Controls"
     xmlns:views="clr-namespace:CodeBreaker.Client.Views"
     Style="{StaticResource CodeBreakerWindowStyle}" WindowStartupLocation="CenterScreen"
-    Title="CodeBreaker · Вход" Width="470" Height="430" ResizeMode="NoResize">
+    Title="CodeBreaker · Вход" Width="470" Height="466" ResizeMode="NoResize">
     <StackPanel Margin="36">
         <TextBlock Text="CodeBreaker" FontSize="32" FontWeight="Bold"/>
         <TextBlock Text="Соревнования по программированию на C#" Foreground="#93C5FD" Margin="0,3,0,24"/>
+        <TextBlock x:Name="BuildInfo" Foreground="#5EEAD4" Margin="0,-14,0,16" FontSize="13"/>
         <TextBlock Text="Имя игрока"/>
         <TextBox x:Name="Nickname" MaxLength="24" Margin="0,6,0,14"/>
         <TextBlock Text="Адрес сервера"/>

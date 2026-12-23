@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using CodeBreaker.Server.Models;
+using CodeBreaker.Shared.Models;
 
 namespace CodeBreaker.Server.Services;
 
@@ -86,7 +87,7 @@ public class RoomManager : IRoomManager
             // Free the live connection for the lobby. The timer removes expired seats by id.
             _connectionToRoom.TryRemove(connectionId, out _);
             player.ConnectionId = $"reserved:{Guid.NewGuid():N}";
-            player.ReconnectUntil = now.AddMinutes(1);
+            player.ReconnectUntil = now.AddSeconds(MatchReturn.Seconds);
             room.Players[player.ConnectionId] = player;
             _connectionToRoom[player.ConnectionId] = room.RoomId;
             return true;
