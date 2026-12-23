@@ -20,6 +20,7 @@ public sealed class NavigationService : INavigationService
 {
     private readonly IGameHubLobbyClient _hubClient;
     private readonly ServerHealthChecker _healthChecker;
+    public string CurrentPlayerName { get; private set; } = "Player";
 
     public NavigationService(IGameHubLobbyClient hubClient, ServerHealthChecker? healthChecker = null)
     {
@@ -50,21 +51,44 @@ public sealed class NavigationService : INavigationService
 
     public LobbyWindow ShowLobbyWindow(string playerName, Window? owner = null)
     {
-        var lobby = new LobbyWindow(playerName)
+        var effectiveName = string.IsNullOrWhiteSpace(playerName)
+            ? CurrentPlayerName
+            : playerName.Trim();
+        CurrentPlayerName = effectiveName;
+
+        var lobby = new LobbyWindow(effectiveName)
         {
             Owner = owner,
             WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
 
+        var isTransitioning = false;
+
         lobby.RefreshRoomsRequested += () => _hubClient.GetOpenRoomsAsync();
-        lobby.JoinRoomRequested += roomId => _hubClient.JoinRoomAsync(roomId, lobby.PlayerName);
+        lobby.JoinRoomRequested += roomId =>
+        {
+            CurrentPlayerName = lobby.PlayerName;
+            return _hubClient.JoinRoomAsync(roomId, lobby.PlayerName);
+        };
         lobby.CreateRoomRequested += form =>
-            _hubClient.CreateRoomWithSettingsAsync(lobby.PlayerName, form);
+        {
+            CurrentPlayerName = lobby.PlayerName;
+            return _hubClient.CreateRoomWithSettingsAsync(lobby.PlayerName, form);
+        };
 
         lobby.RoomEntered += args =>
         {
-            var state = (_hubClient as GameHubClient)?.LastRoomState;
-            ShowRoomWindow(state, args.RoomId, args.CreatedRoomForm);
+            if (isTransitioning)
+                return;
+
+            isTransitioning = true;
+            CurrentPlayerName = lobby.PlayerName;
+
+            var concrete = _hubClient as GameHubClient;
+            var state = concrete?.GetRoomStateFor(args.RoomId);
+            var initialLevel = concrete?.GetInitialLevelFor(args.RoomId);
+
+            ShowRoomWindow(state, args.RoomId, args.CreatedRoomForm, initialLevel);
             lobby.Close();
         };
 
@@ -89,9 +113,9 @@ public sealed class NavigationService : INavigationService
             : initialRoomState?.RoomId ?? string.Empty;
 
         var roomState = initialRoomState ?? new RoomStateDto(
-    effectiveRoomId,
-    createdRoomForm?.LevelCount ?? 1,
-    Array.Empty<PlayerDto>());
+            effectiveRoomId,
+            createdRoomForm?.LevelCount ?? 1,
+            Array.Empty<PlayerDto>());
 
         var roomWindow = new RoomWindow(hubClient, this, roomState, initialLevel)
         {
