@@ -15,7 +15,7 @@
         <StackPanel Margin="0,0,0,10">
             <DockPanel>
                 <Button x:Name="RoomId" Background="#263952" Click="CopyId" ToolTip="Скопировать код"/>
-                <Button DockPanel.Dock="Right" Content="Выйти" Background="#334155" Click="Leave"/>
+                <Button DockPanel.Dock="Right" x:Name="LeaveButton" Content="Выйти" Background="#334155" Click="Leave"/>
                 <Button DockPanel.Dock="Right" x:Name="BoardButton" Content="Ход матча  ·  Ё" Click="BoardClick"/>
                 <Button DockPanel.Dock="Right" x:Name="StartButton" Content="Начать матч" Visibility="Collapsed" Click="Start"/>
                 <TextBlock x:Name="Badge" Margin="12,0" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>

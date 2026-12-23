@@ -1,5 +1,6 @@
 using System.Windows;
 using CodeBreaker.Client.Services;
+using CodeBreaker.Shared.Models;
 
 namespace CodeBreaker.Client.Views;
 
@@ -13,6 +14,7 @@ public partial class LoginWindow : Window
         InitializeComponent();
         this.navigation = navigation;
         this.client = client;
+        BuildInfo.Text = $"Клиент v{MatchReturn.Version}   ·   Возврат в матч за {MatchReturn.Seconds} с";
         Nickname.Focus();
     }
 

@@ -67,9 +67,24 @@ public partial class LobbyWindow : Window
         foreach (var expired in OpenRooms.Where(r => r.ReturnUntil <= now).ToArray())
             OpenRooms.Remove(expired);
         countdown.IsEnabled = IsLoaded && OpenRooms.Any(r => r.ReturnUntil.HasValue);
-        JoinSelectedButton.Content = OpenRoomsList.SelectedItem is OpenRoomItem { ReturnUntil: { } until }
-            ? $"Вернуться в матч · {Math.Ceiling((until - now).TotalSeconds)} с"
-            : "Войти в выбранную комнату";
+        var selected = OpenRoomsList.SelectedItem as OpenRoomItem;
+        var seat = selected?.ReturnUntil != null ? selected : OpenRooms.FirstOrDefault(r => r.ReturnUntil.HasValue);
+        ReturnButton.Tag = seat;
+        ReturnCard.Visibility = seat == null ? Visibility.Collapsed : Visibility.Visible;
+        if (seat?.ReturnUntil is { } until)
+        {
+            ReturnTitle.Text = $"Матч {seat.RoomId}  ·  {seat.GameMode}";
+            ReturnTime.Text = $"Место сохранено ещё на {Math.Ceiling((until - now).TotalSeconds)} с";
+        }
+    }
+
+    public void ShowServerWarning(bool visible) =>
+        ServerWarning.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+
+    private async void ReturnButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReturnButton.Tag is OpenRoomItem seat && seat.ReturnUntil > DateTimeOffset.UtcNow)
+            await JoinByIdAsync(seat.RoomId);
     }
 
     private void GameModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
@@ -204,6 +219,7 @@ public partial class LobbyWindow : Window
         PlayerName = name;
         foreach (var seat in OpenRooms.Where(r => r.ReturnUntil.HasValue).ToArray())
             OpenRooms.Remove(seat);
+        UpdateReturnButton();
     }
     private async void CreateRoomButton_Click(object sender, RoutedEventArgs e)
     {
@@ -293,6 +309,7 @@ public partial class LobbyWindow : Window
 
     private void SetBusy(bool isBusy)
     {
+        ReturnButton.IsEnabled = !isBusy;
         NicknameInput.IsEnabled = !isBusy;
         RefreshRoomsButton.IsEnabled = !isBusy;
         JoinSelectedButton.IsEnabled = !isBusy;
