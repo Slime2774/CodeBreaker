@@ -37,7 +37,8 @@ public sealed record OpenRoomDto(
     string Difficulty,
     int PlayersCount,
     int MaxPlayers,
-    string Status);
+    string Status,
+    int? ReturnSeconds = null);
 
 public sealed record RoomStateV4Dto(
     string RoomId,

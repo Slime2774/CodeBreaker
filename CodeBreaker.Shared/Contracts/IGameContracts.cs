@@ -12,6 +12,7 @@ public interface IGameHubServer
     Task StartMatch(string roomId) => Task.CompletedTask;
     Task<IReadOnlyList<OpenRoomDto>> GetOpenRooms()
         => Task.FromResult<IReadOnlyList<OpenRoomDto>>([]);
+    Task<IReadOnlyList<OpenRoomDto>> GetReturnRooms(Dictionary<string, string> tickets);
     Task LeaveRoom();
     Task<SubmissionResultDto> RunSamples(string code);
     Task<LevelDto?> GetCurrentLevel();

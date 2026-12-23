@@ -171,6 +171,71 @@ public sealed class GameHubCooldownTests
         Assert.Equal(0, manager.GetByConnectionId("conn-1").Player!.Attempts);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunningMatch_ReturnIsPrivateAndPreservesProgress(bool disconnect)
+    {
+        var manager = new RoomManager();
+        var (hub, _) = CreateHub(manager, new FakeSandboxExecutor());
+        var created = await hub.CreateRoom("Alice");
+        var id = created.RoomState!.RoomId;
+        await hub.StartMatch(id);
+        var player = manager.GetByConnectionId("conn-1").Player!;
+        player.Attempts = 7;
+        var before = DateTimeOffset.UtcNow;
+        if (disconnect) await hub.OnDisconnectedAsync(null);
+        else await hub.LeaveRoom();
+
+        Assert.InRange(player.ReconnectUntil!.Value, before.AddMinutes(1), DateTimeOffset.UtcNow.AddMinutes(1));
+        Assert.Null(manager.GetByConnectionId("conn-1").Room);
+        Assert.Empty(await hub.GetOpenRooms());
+        Assert.Empty(await hub.GetReturnRooms(new() { [id] = "wrong" }));
+        Assert.False((await hub.JoinRoom(id, "Bob")).Success);
+        Assert.False((await hub.ResumeRoom(id, "wrong")).Success);
+        var ticket = created.ResumeToken!;
+        var available = Assert.Single(await hub.GetReturnRooms(new() { [id] = ticket }));
+        Assert.Equal(id, available.RoomId);
+        Assert.InRange(available.ReturnSeconds!.Value, 1, 60);
+
+        var connection = disconnect ? "conn-2" : "conn-1";
+        hub.Context = new FakeHubCallerContext(connection);
+        var resumed = await hub.ResumeRoom(id, ticket);
+        Assert.True(resumed.Success);
+        Assert.Equal(7, Assert.Single(resumed.RoomState!.Players).Attempts);
+        Assert.NotNull(resumed.CurrentLevel);
+        Assert.Same(player, manager.GetByConnectionId(connection).Player);
+        Assert.Equal("Alice", manager.GetRoom(id)!.Host);
+        Assert.Null(player.ReconnectUntil);
+        await hub.LeaveRoom();
+        Assert.False((await hub.ResumeRoom(id, ticket)).Success);
+        Assert.True((await hub.ResumeRoom(id, resumed.ResumeToken!)).Success);
+    }
+
+    [Fact]
+    public async Task ExpiringSeatDoesNotRemoveAnotherRoomOnSameConnection()
+    {
+        var manager = new RoomManager();
+        var (hub, timer) = CreateHub(manager, new FakeSandboxExecutor());
+        var created = await hub.CreateRoom("Alice");
+        var id = created.RoomState!.RoomId;
+        manager.JoinRoom(id, "conn-2", "Bob");
+        await hub.StartMatch(id);
+        await hub.LeaveRoom();
+        var deadline = manager.GetRoom(id)!.Players.Values.Single(p => p.Name == "Alice").ReconnectUntil!.Value;
+        var other = await hub.CreateRoom("Alice");
+        Assert.True(other.Success);
+        await timer.ProcessTickAsync(deadline.AddMilliseconds(-1));
+        Assert.Equal(2, manager.GetRoom(id)!.Players.Count);
+        await timer.ProcessTickAsync(deadline);
+        Assert.Equal("Bob", Assert.Single(manager.GetRoom(id)!.Players.Values).Name);
+        Assert.Equal("Bob", manager.GetRoom(id)!.Host);
+        Assert.Equal(other.RoomState!.RoomId, manager.GetByConnectionId("conn-1").Room!.RoomId);
+        await hub.LeaveRoom();
+        Assert.Null(manager.GetRoom(other.RoomState.RoomId));
+        Assert.False((await hub.ResumeRoom(id, created.ResumeToken!)).Success);
+    }
+
     private static (GameHub Hub, MatchTimerService TimerService) CreateHub(
         IRoomManager roomManager,
         ISandboxExecutor sandboxExecutor)

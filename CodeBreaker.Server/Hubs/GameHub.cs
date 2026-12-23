@@ -64,6 +64,25 @@ public sealed class GameHub(
             .Select(r => new OpenRoomDto(r.RoomId, r.Settings.Mode, r.Settings.Difficulty,
                 r.Players.Count, 16, "Waiting")).ToArray());
 
+    public Task<IReadOnlyList<OpenRoomDto>> GetReturnRooms(Dictionary<string, string> tickets)
+    {
+        var result = new List<OpenRoomDto>();
+        foreach (var (id, token) in tickets)
+        {
+            if (roomManager.GetRoom(id) is not { } room) continue;
+            lock (room)
+            {
+                if (!room.IsMatchRunning || room.Game.Finished) continue;
+                var player = room.Players.Values.FirstOrDefault(p => p.ResumeToken == token);
+                var now = DateTimeOffset.UtcNow;
+                if (player?.ReconnectUntil is not { } until || until <= now) continue;
+                result.Add(new(room.RoomId, room.Settings.Mode, room.Settings.Difficulty,
+                    room.Players.Count, 16, "Resume", (int)Math.Ceiling((until - now).TotalSeconds)));
+            }
+        }
+        return Task.FromResult<IReadOnlyList<OpenRoomDto>>(result);
+    }
+
     public async Task StartMatch(string roomId)
     {
         var (room, host) = roomManager.GetByConnectionId(Context.ConnectionId);
@@ -139,9 +158,8 @@ public sealed class GameHub(
         var state = matchTimerService.GetOrCreateState(room.RoomId, room.Settings);
         lock (room)
         {
-            if (state.IsRunning && room.Settings.Mode == GameMode.BattleRoyale)
-                room.Game.Withdraw(room, state, player.Name, DateTimeOffset.UtcNow);
-            roomManager.RemovePlayer(id);
+            if (!roomManager.ReserveSeat(room, id, DateTimeOffset.UtcNow))
+                roomManager.RemovePlayer(id);
         }
         await Groups.RemoveFromGroupAsync(id, room.RoomId);
         if (room.Players.IsEmpty) matchTimerService.RemoveRoom(room.RoomId);
@@ -154,13 +172,7 @@ public sealed class GameHub(
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
-        var (room, player) = roomManager.GetByConnectionId(Context.ConnectionId);
-        if (room != null && player != null && room.IsMatchRunning)
-        {
-            lock (room) player.ReconnectUntil = DateTimeOffset.UtcNow.AddSeconds(30);
-            await BroadcastRoomState(room);
-        }
-        else await LeaveRoom();
+        await LeaveRoom();
         await base.OnDisconnectedAsync(exception);
     }
 

@@ -69,7 +69,8 @@ public sealed class MatchEngineTests
         var manager = new RoomManager();
         var room = manager.CreateRoom();
         var player = manager.JoinRoom(room.RoomId, "old", "Alice").Player!;
-        player.ReconnectUntil = DateTimeOffset.UtcNow.AddSeconds(30);
+        room.IsMatchRunning = true;
+        Assert.True(manager.ReserveSeat(room, "old", DateTimeOffset.UtcNow));
         var token = player.ResumeToken;
         Assert.Null(manager.Resume(room, "invalid", "other"));
         Assert.Same(player, manager.Resume(room, token, "new"));

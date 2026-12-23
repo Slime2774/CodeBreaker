@@ -147,10 +147,10 @@
                         </ListView.ItemContainerStyle>
                         <ListView.View>
                             <GridView>
-                                <GridViewColumn Header="Код" DisplayMemberBinding="{Binding RoomId}" Width="90" />
-                                <GridViewColumn Header="Режим" DisplayMemberBinding="{Binding GameMode}" Width="120" />
+                                <GridViewColumn Header="Код" DisplayMemberBinding="{Binding RoomId}" Width="76" />
+                                <GridViewColumn Header="Режим" DisplayMemberBinding="{Binding GameMode}" Width="108" />
                                 <GridViewColumn Header="Сложность" DisplayMemberBinding="{Binding Difficulty}" Width="105" />
-                                <GridViewColumn Header="Игроки" Width="95">
+                                <GridViewColumn Header="Игроки" Width="78">
                                     <GridViewColumn.CellTemplate>
                                         <DataTemplate>
                                             <TextBlock>
@@ -161,7 +161,7 @@
                                         </DataTemplate>
                                     </GridViewColumn.CellTemplate>
                                 </GridViewColumn>
-                                <GridViewColumn Header="Статус" DisplayMemberBinding="{Binding Status}" Width="110" />
+                                <GridViewColumn Header="Статус" DisplayMemberBinding="{Binding Status}" Width="148" />
                             </GridView>
                         </ListView.View>
                     </ListView>

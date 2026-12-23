@@ -10,6 +10,7 @@ public sealed record LobbyRoomEnteredEventArgs(
 
 public partial class LobbyWindow : Window
 {
+    private readonly System.Windows.Threading.DispatcherTimer countdown = new() { Interval = TimeSpan.FromSeconds(1) };
     public ObservableCollection<OpenRoomItem> OpenRooms { get; } = [];
     public string PlayerName { get; private set; }
     public string? SelectedRoomId { get; private set; }
@@ -40,6 +41,8 @@ public partial class LobbyWindow : Window
         OpenRoomsList.ItemsSource = OpenRooms;
         UpdateBattleRoyaleVisibility();
 
+        countdown.Tick += (_, _) => UpdateReturnButton();
+        Closed += (_, _) => countdown.Stop();
         Loaded += LobbyWindow_Loaded;
     }
 
@@ -54,6 +57,19 @@ public partial class LobbyWindow : Window
         OpenRooms.Clear();
         foreach (var room in rooms)
             OpenRooms.Add(room);
+        OpenRoomsList.SelectedItem = OpenRooms.FirstOrDefault(r => r.ReturnUntil.HasValue);
+        UpdateReturnButton();
+    }
+
+    private void UpdateReturnButton()
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var expired in OpenRooms.Where(r => r.ReturnUntil <= now).ToArray())
+            OpenRooms.Remove(expired);
+        countdown.IsEnabled = IsLoaded && OpenRooms.Any(r => r.ReturnUntil.HasValue);
+        JoinSelectedButton.Content = OpenRoomsList.SelectedItem is OpenRoomItem { ReturnUntil: { } until }
+            ? $"Вернуться в матч · {Math.Ceiling((until - now).TotalSeconds)} с"
+            : "Войти в выбранную комнату";
     }
 
     private void GameModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
@@ -78,6 +94,7 @@ public partial class LobbyWindow : Window
     {
         if (OpenRoomsList.SelectedItem is OpenRoomItem item)
             RoomIdInput.Text = item.RoomId;
+        UpdateReturnButton();
     }
 
     private async void RefreshRoomsButton_Click(object sender, RoutedEventArgs e) =>
@@ -181,8 +198,12 @@ public partial class LobbyWindow : Window
     private void NicknameInput_LostFocus(object sender, RoutedEventArgs e)
     {
         var raw = NicknameInput.Text.Trim();
-        if (raw.Length >= 2)
-            PlayerName = raw.Length > 24 ? raw[..24] : raw;
+        if (raw.Length < 2) return;
+        var name = raw.Length > 24 ? raw[..24] : raw;
+        if (name == PlayerName) return;
+        PlayerName = name;
+        foreach (var seat in OpenRooms.Where(r => r.ReturnUntil.HasValue).ToArray())
+            OpenRooms.Remove(seat);
     }
     private async void CreateRoomButton_Click(object sender, RoutedEventArgs e)
     {
@@ -272,6 +293,7 @@ public partial class LobbyWindow : Window
 
     private void SetBusy(bool isBusy)
     {
+        NicknameInput.IsEnabled = !isBusy;
         RefreshRoomsButton.IsEnabled = !isBusy;
         JoinSelectedButton.IsEnabled = !isBusy;
         JoinByCodeButton.IsEnabled = !isBusy;
