@@ -14,8 +14,9 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
     private HubConnection _connection;
     private Uri _hubUri;
 
-    public HubConnectionState State => _connection.State;
-    public bool IsConnected => _connection.State == HubConnectionState.Connected;
+    private int _disposed;
+    public HubConnectionState State => GetConnection().State;
+    public bool IsConnected => State == HubConnectionState.Connected;
     public RoomStateDto? LastRoomState { get; private set; }
     public event Action<RoomStateDto>? RoomStateUpdated;
     public event Action<string, int>? PlayerSolvedLevel;
@@ -63,6 +64,7 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
                 oldConnection = _connection;
                 _hubUri = hubUri;
                 _connection = BuildConnection(hubUri);
+                ClearRoomCache();
             }
         }
         finally
@@ -78,6 +80,13 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
     public LevelDto? Level { get; private set; }
     public RoomStateV4Dto? Snapshot { get; private set; }
     private string? resumeToken;
+    private string? levelRoomId;
+
+    public RoomStateDto? GetRoomStateFor(string roomId) =>
+        LastRoomState is { } state && state.RoomId == roomId ? state : null;
+
+    public LevelDto? GetInitialLevelFor(string roomId) =>
+        levelRoomId == roomId ? Level : null;
     public event Action<RoomStateV4Dto>? Updated;
     public event Action<MatchTimerDto>? Tick;
 
@@ -96,6 +105,7 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
         Name = name;
         LastRoomState = response.RoomState;
         Level = response.CurrentLevel;
+        levelRoomId = response.RoomState.RoomId;
         resumeToken = response.ResumeToken;
         return null;
     }
@@ -173,6 +183,8 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
 
         connection.Closed += error =>
         {
+            if (connection != GetConnection()) return Task.CompletedTask;
+            ClearRoomCache();
             var message = error is null ? "Отключено от сервера." : $"Соединение закрыто: {error.Message}";
             RunOnUiThread(() => ConnectionStatusChanged?.Invoke(message));
             return Task.CompletedTask;
@@ -229,11 +241,18 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
             playerName);
     }
 
-    public async Task LeaveRoomAsync()
+    private void ClearRoomCache()
     {
         resumeToken = null;
         LastRoomState = null;
         Snapshot = null;
+        Level = null;
+        levelRoomId = null;
+    }
+
+    public async Task LeaveRoomAsync()
+    {
+        ClearRoomCache();
         if (!IsConnected)
             return;
 
@@ -269,6 +288,7 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         await _lifecycleLock.WaitAsync();
         try
         {

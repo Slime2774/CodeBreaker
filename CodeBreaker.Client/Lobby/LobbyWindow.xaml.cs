@@ -11,7 +11,7 @@ public sealed record LobbyRoomEnteredEventArgs(
 public partial class LobbyWindow : Window
 {
     public ObservableCollection<OpenRoomItem> OpenRooms { get; } = [];
-    public string PlayerName { get; }
+    public string PlayerName { get; private set; }
     public string? SelectedRoomId { get; private set; }
     public LobbyCreateRoomForm? CreatedRoomForm { get; private set; }
 
@@ -26,7 +26,7 @@ public partial class LobbyWindow : Window
         InitializeComponent();
 
         PlayerName = string.IsNullOrWhiteSpace(playerName) ? "Игрок" : playerName.Trim();
-        PlayerInfoText.Text = $"Игрок: {PlayerName}";
+        NicknameInput.Text = PlayerName;
 
         GameModeCombo.ItemsSource = LobbyCreateRoomForm.GameModes;
         GameModeCombo.SelectedIndex = 0;
@@ -40,7 +40,13 @@ public partial class LobbyWindow : Window
         OpenRoomsList.ItemsSource = OpenRooms;
         UpdateBattleRoyaleVisibility();
 
-        Loaded += async (_, _) => await RefreshRoomsAsync();
+        Loaded += LobbyWindow_Loaded;
+    }
+
+    private async void LobbyWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        Loaded -= LobbyWindow_Loaded;
+        await RefreshRoomsAsync();
     }
 
     public void SetRooms(IEnumerable<OpenRoomItem> rooms)
@@ -125,6 +131,9 @@ public partial class LobbyWindow : Window
     private async Task JoinByIdAsync(string roomId)
     {
         StatusText.Text = string.Empty;
+        if (!TryApplyNickname())
+            return;
+        var succeeded = false;
         SetBusy(true);
         try
         {
@@ -139,21 +148,47 @@ public partial class LobbyWindow : Window
             }
 
             SelectedRoomId = roomId;
+            succeeded = true;
             CompleteAndClose(roomId, createdRoomForm: null);
         }
         catch (Exception ex)
         {
+            succeeded = false;
             StatusText.Text = $"Ошибка входа в комнату: {ex.Message}";
         }
         finally
         {
-            SetBusy(false);
+            if (!succeeded)
+                SetBusy(false);
         }
     }
 
+
+    private bool TryApplyNickname()
+    {
+        var raw = NicknameInput.Text.Trim();
+        if (raw.Length < 2)
+        {
+            StatusText.Text = "Никнейм должен содержать минимум 2 символа.";
+            return false;
+        }
+
+        PlayerName = raw.Length > 24 ? raw[..24] : raw;
+        NicknameInput.Text = PlayerName;
+        return true;
+    }
+
+    private void NicknameInput_LostFocus(object sender, RoutedEventArgs e)
+    {
+        var raw = NicknameInput.Text.Trim();
+        if (raw.Length >= 2)
+            PlayerName = raw.Length > 24 ? raw[..24] : raw;
+    }
     private async void CreateRoomButton_Click(object sender, RoutedEventArgs e)
     {
         StatusText.Text = string.Empty;
+        if (!TryApplyNickname())
+            return;
 
         if (!int.TryParse(LevelCountInput.Text.Trim(), out var levelCount))
         {
@@ -185,6 +220,7 @@ public partial class LobbyWindow : Window
             return;
         }
 
+        var succeeded = false;
         SetBusy(true);
         try
         {
@@ -204,23 +240,30 @@ public partial class LobbyWindow : Window
             }
 
             CreatedRoomForm = form;
+            succeeded = true;
             CompleteAndClose(roomId ?? string.Empty, form);
         }
         catch (Exception ex)
         {
+            succeeded = false;
             StatusText.Text = $"Ошибка создания комнаты: {ex.Message}";
         }
         finally
         {
-            SetBusy(false);
+            if (!succeeded)
+                SetBusy(false);
         }
     }
 
     private void CompleteAndClose(string roomId, LobbyCreateRoomForm? createdRoomForm)
     {
-        RoomEntered?.Invoke(new LobbyRoomEnteredEventArgs(roomId, createdRoomForm));
+        if (RoomEntered is not null)
+        {
+            RoomEntered.Invoke(new LobbyRoomEnteredEventArgs(roomId, createdRoomForm));
+            return;
+        }
 
-        if (System.Windows.Interop.ComponentDispatcher.IsThreadModal)
+        if (System.Windows.Interop.ComponentDispatcher.IsThreadModal && IsVisible)
             DialogResult = true;
     }
 
@@ -235,4 +278,6 @@ public partial class LobbyWindow : Window
         CreateRoomButton.IsEnabled = !isBusy;
         LeaderboardButton.IsEnabled = !isBusy;
     }
+
+
 }

@@ -1,5 +1,3 @@
-using System.Net.Sockets;
-
 namespace CodeBreaker.Client.Services;
 
 public sealed record EndpointValidationResult(

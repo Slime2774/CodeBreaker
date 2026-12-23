@@ -25,12 +25,16 @@ public partial class App : Application
 
     protected override async void OnExit(ExitEventArgs e)
     {
-        if (HubClient is object client)
+        if (HubClient is not null)
         {
-            if (client is IAsyncDisposable asyncDisposable)
-                await asyncDisposable.DisposeAsync();
-            else if (client is IDisposable disposable)
-                disposable.Dispose();
+            try
+            {
+                await HubClient.DisposeAsync();
+            }
+            catch
+            {
+                // Не роняем процесс при штатном завершении
+            }
         }
 
         base.OnExit(e);
