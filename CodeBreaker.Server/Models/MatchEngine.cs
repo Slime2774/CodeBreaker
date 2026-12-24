@@ -28,6 +28,9 @@ public sealed class MatchEngine
         places.Clear();
         withdrawn.Clear();
         foreach (var p in room.Players.Values) p.Reset();
+        // В группе ведущий наблюдает. В одиночной комнате можно пройти пробный экзамен.
+        if (room.Settings.Mode == GameMode.Exam && room.Players.Count > 1)
+            foreach (var p in room.Players.Values) p.Spectating = p.Name == room.Host;
         if (room.Settings.Mode == GameMode.BattleRoyale)
         {
             var names = room.Players.Values.Select(p => p.Name).ToArray();
@@ -52,6 +55,7 @@ public sealed class MatchEngine
     public static IEnumerable<Player> Rank(IEnumerable<Player> players, GameMode mode) => mode switch
     {
         GameMode.Blitz => players.OrderByDescending(p => p.Score).ThenByDescending(p => p.SolvedCount),
+        GameMode.Exam => players.OrderBy(p => p.Spectating).ThenByDescending(p => p.SolvedCount).ThenBy(p => p.Attempts),
         GameMode.Sprint => players.OrderByDescending(p => p.SolvedCount).ThenBy(p => p.AppliedPenalty),
         _ => players.OrderByDescending(p => p.IsFinished).ThenByDescending(p => p.SolvedCount)
             .ThenBy(p => p.ElapsedSeconds).ThenBy(p => p.AppliedPenalty)

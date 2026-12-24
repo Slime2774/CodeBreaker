@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="CodeBreaker.Admin/CodeBreaker.Admin.csproj" />
   <Project Path="CodeBreaker.Client/CodeBreaker.Client.csproj" />
   <Project Path="CodeBreaker.LevelValidator/CodeBreaker.LevelValidator.csproj" />
   <Project Path="CodeBreaker.Sandbox.Worker/CodeBreaker.Sandbox.Worker.csproj" />

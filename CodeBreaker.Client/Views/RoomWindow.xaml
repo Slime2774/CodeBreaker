@@ -36,6 +36,13 @@
                         <TextBlock x:Name="Signature" TextWrapping="Wrap" Foreground="#93C5FD" FontFamily="Consolas"/>
                         <TextBlock Text="Примеры" Margin="0,24,0,8" FontWeight="Bold"/>
                         <TextBlock x:Name="Examples" TextWrapping="Wrap" FontFamily="Consolas"/>
+                        <TextBlock Text="Свои данные" FontWeight="Bold" Margin="0,20,0,4"/>
+                        <TextBlock Text="Введите JSON-массив аргументов по образцу выше." TextWrapping="Wrap" Foreground="#A5B4CF"/>
+                        <TextBox x:Name="CustomInput" FontFamily="Consolas" TextWrapping="Wrap" MaxLength="8192"
+                                 Margin="0,8" Padding="8" MinHeight="44" MaxHeight="110" VerticalScrollBarVisibility="Auto"/>
+                        <Button x:Name="CustomButton" Content="Проверить на своих данных" Click="RunCustom" Background="#135E68"/>
+                        <TextBox x:Name="CustomOutput" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0"
+                                 Background="Transparent" Foreground="#A5F3FC" VerticalScrollBarVisibility="Auto" MaxHeight="140"/>
                     </StackPanel>
                 </ScrollViewer>
             </Border>

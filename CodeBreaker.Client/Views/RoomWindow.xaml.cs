@@ -60,6 +60,8 @@ public partial class RoomWindow : Window
     {
         if (levelId == level.LevelId) return;
         levelId = level.LevelId;
+        CustomInput.Text = level.SampleTests.FirstOrDefault()?.InputJson ?? "[]";
+        CustomOutput.Clear();
         TaskTitle.Text = level.Title;
         Description.Text = level.Description;
         Signature.Text = level.MethodSignature;
@@ -94,12 +96,17 @@ public partial class RoomWindow : Window
             ResultMessageText.Text = ResultStatusBadgeText.Text = ResultTestsCounterText.Text = "";
             TestResultsListBox.ItemsSource = null;
         }
-        pinned = next.Settings.Mode == GameMode.BattleRoyale && Me?.Spectating == true && !next.Finished;
+        pinned = (next.Settings.Mode is GameMode.BattleRoyale or GameMode.Exam) && Me?.Spectating == true && !next.Finished;
         Board.Render(next);
         if (pinned || !next.Timer.IsRunning) ShowBoard(true);
         else if (restart || round || !BoardButton.IsEnabled) ShowBoard(false);
         TimerChanged(next.Timer);
         Buttons();
+        if (next.Settings.Mode == GameMode.Exam && !next.Finished && (pinned || !next.Timer.IsRunning))
+        {
+            BoardButton.IsEnabled = false;
+            return;
+        }
         if (next.Finished)
         {
             if (podium == null && old?.Finished != true)
@@ -146,10 +153,10 @@ public partial class RoomWindow : Window
             Visibility.Visible : Visibility.Collapsed;
         LeaveButton.Content = state?.Timer.IsRunning == true
             ? $"В лобби · возврат {MatchReturn.Seconds} с" : "Выйти";
-        StartButton.Content = state?.Finished == true ? "Реванш" : "Начать матч";
+        StartButton.Content = state?.Settings.Mode == GameMode.Exam ? "Запустить экзамен" : state?.Finished == true ? "Реванш" : "Начать матч";
         var enabled = !busy && !completed && hub.IsConnected && levelId > 0 &&
             state?.Timer.IsRunning == true && Me is { Spectating: false, IsFinished: false };
-        Submit.IsEnabled = Samples.IsEnabled = enabled;
+        CustomInput.IsEnabled = CustomButton.IsEnabled = Submit.IsEnabled = Samples.IsEnabled = enabled;
         CodeEditor.SetReadOnly(!enabled);
     }
 
@@ -157,6 +164,26 @@ public partial class RoomWindow : Window
     {
         try { await hub.StartAsync(room); }
         catch (Exception ex) { Status(ex.Message); }
+    }
+
+    private async void RunCustom(object sender, RoutedEventArgs e)
+    {
+        if (busy || !CustomButton.IsEnabled) return;
+        busy = true;
+        Buttons();
+        var match = state?.MatchNumber;
+        int id = levelId;
+        CustomOutput.Text = "Выполнение…";
+        try
+        {
+            var result = await hub.CustomAsync(code, CustomInput.Text);
+            if (closed || levelId != id || state?.MatchNumber != match) return;
+            CustomOutput.Text = result.Success
+                ? $"Вывод • {result.Outcomes.FirstOrDefault()?.ActualOutput}"
+                : result.Message;
+        }
+        catch (Exception ex) { CustomOutput.Text = ex.Message; }
+        finally { busy = false; Buttons(); }
     }
 
     private async void RunSamples(object sender, RoutedEventArgs e) => await Check(true);

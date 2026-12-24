@@ -15,6 +15,11 @@ public partial class ResultsPodiumWindow : Window
     {
         InitializeComponent();
         hub = client;
+        if (snapshot.Settings.Mode == GameMode.Exam)
+        {
+            snapshot = snapshot with { Players = snapshot.Players.Where(p => !p.Spectating).ToArray() };
+            Title = "Результаты экзамена";
+        }
         state = snapshot;
         foreach (int i in new[] { 1, 0, 2 }.Where(i => i < state.Players.Count))
         {

@@ -15,6 +15,7 @@ public interface IGameHubServer
     Task<IReadOnlyList<OpenRoomDto>> GetReturnRooms(Dictionary<string, string> tickets);
     Task LeaveRoom();
     Task<SubmissionResultDto> RunSamples(string code);
+    Task<SubmissionResultDto> RunCustom(string code, string input);
     Task<LevelDto?> GetCurrentLevel();
     Task<JoinRoomResponse> ResumeRoom(string roomId, string token);
     Task<SolutionDto[]> GetOpponentSolutions(int levelId);
@@ -44,7 +45,8 @@ public record SandboxRequest(
     IReadOnlyList<TestCaseDto> SampleTests,
     IReadOnlyList<TestCaseDto> HiddenTests,
     int TimeLimitMs = 3000,
-    int MemoryLimitMb = 128
+    int MemoryLimitMb = 128,
+    bool CustomRun = false
 );
 
 public record SandboxExecutionResult(

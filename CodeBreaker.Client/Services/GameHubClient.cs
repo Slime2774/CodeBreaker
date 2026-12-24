@@ -110,7 +110,7 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
         {
             ReturnUnavailable = true;
         }
-        return returning.Concat(rooms).Select(r => new OpenRoomItem(r.RoomId, r.Mode.ToString(), r.Difficulty,
+        return returning.Concat(rooms).Select(r => new OpenRoomItem(r.RoomId, r.Mode == GameMode.Exam ? "Экзамен" : r.Mode.ToString(), r.Difficulty,
             r.PlayersCount, r.MaxPlayers, r.ReturnSeconds.HasValue ? "Можно вернуться" : "Ожидание",
             r.ReturnSeconds is int seconds ? DateTimeOffset.UtcNow.AddSeconds(seconds) : null)).ToArray();
     }
@@ -133,7 +133,7 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
     {
         if (form.Validate() is { } validation) return (false, null, validation);
         await ConnectAsync(ct);
-        var settings = new RoomSettingsDto(Enum.Parse<GameMode>(form.GameMode), form.Difficulty,
+        var settings = new RoomSettingsDto(form.GameMode == "Экзамен" ? GameMode.Exam : Enum.Parse<GameMode>(form.GameMode), form.Difficulty,
             form.LevelCount, form.DurationMinutes * 60, form.AllowViewOpponentCode,
             form.EnableFreeze, Enum.Parse<BracketMode>(form.BracketMode),
             Unlimited: form.GameMode == "Race" && form.DurationMinutes == 0);
@@ -149,6 +149,8 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
     }
 
     public Task StartAsync(string room) => GetConnection().InvokeAsync("StartMatch", room);
+    public Task<SubmissionResultDto> CustomAsync(string code, string input) =>
+        GetConnection().InvokeAsync<SubmissionResultDto>("RunCustom", code, input);
     public Task<SubmissionResultDto> SamplesAsync(string code) =>
         GetConnection().InvokeAsync<SubmissionResultDto>("RunSamples", code);
     public Task<LevelDto?> CurrentAsync() => GetConnection().InvokeAsync<LevelDto?>("GetCurrentLevel");
