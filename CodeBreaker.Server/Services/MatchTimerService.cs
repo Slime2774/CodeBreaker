@@ -84,7 +84,11 @@ public sealed class MatchTimerService(
             return;
 
         List<Player> rankedPlayers;
-        lock (room) rankedPlayers = room.Game.Standings(room);
+        lock (room)
+        {
+            rankedPlayers = room.Game.Standings(room);
+            if (room.Settings.Mode == GameMode.Exam) rankedPlayers.RemoveAll(p => p.Spectating);
+        }
 
         int matchId;
         if (room.CurrentMatchId is int existingId)
@@ -135,6 +139,8 @@ public sealed class MatchTimerService(
             {
                 foreach (var p in room.Players.Values.Where(p => p.ReconnectUntil <= now).ToArray())
                 {
+                    // Держим результаты отключившихся до записи экзамена, даже после срока возврата.
+                    if (state.IsRunning && room.Settings.Mode == GameMode.Exam) continue;
                     if (state.IsRunning && room.Settings.Mode == GameMode.BattleRoyale)
                         room.Game.Withdraw(room, state, p.Name, now);
                     roomManager.RemovePlayer(p.ConnectionId);

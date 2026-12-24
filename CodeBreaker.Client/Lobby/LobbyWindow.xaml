@@ -197,7 +197,7 @@
             </Border>
 
             <!-- Правая колонка: вход по RoomId + создание комнаты -->
-            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
                 <!-- Вход по коду -->
                 <Border Background="#17243A"
@@ -266,6 +266,8 @@
                             <ComboBox x:Name="BracketModeCombo" />
                         </StackPanel>
 
+                        <TextBlock x:Name="ExamHint" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#93C5FD"
+                            Margin="0,0,0,12" Text="Общий таймер от 1 минуты. В группе вы наблюдаете за участниками. Без участников доступен пробный экзамен."/>
                         <CheckBox x:Name="AllowOpponentCodeCheck"
                                   Content="Показывать чужой код после уровня / на подиуме"
                                   Foreground="#E6EDF3"

@@ -28,6 +28,7 @@ public sealed class ModeBoardView : ScrollViewer
         var ids = state.LevelIds ?? [];
         rows.Children.Add(Cell(mode switch
         {
+            GameMode.Exam => "Экзамен   /   Решения и попытки",
             GameMode.Race => "Гонка   /   Путь до финиша",
             GameMode.Blitz => "Блиц   /   Очки за раунд",
             GameMode.Sprint => "Спринт   /   Решения и попытки",
@@ -64,6 +65,7 @@ public sealed class ModeBoardView : ScrollViewer
         int rank = 0;
         foreach (var player in state.Players)
         {
+            if (mode == GameMode.Exam && player.Spectating) continue;
             var row = new StackPanel { Orientation = Orientation.Horizontal };
             rows.Children.Add(row);
             row.Children.Add(Cell($"#{++rank}   {player.Name}", 205));

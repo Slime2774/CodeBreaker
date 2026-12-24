@@ -99,6 +99,9 @@ public partial class LobbyWindow : Window
         var isBr = string.Equals(mode, "BattleRoyale", StringComparison.OrdinalIgnoreCase);
         BracketPanel.Visibility = isBr ? Visibility.Visible : Visibility.Collapsed;
 
+        bool exam = mode == "Экзамен";
+        AllowOpponentCodeCheck.Visibility = EnableFreezeCheck.Visibility = exam ? Visibility.Collapsed : Visibility.Visible;
+        ExamHint.Visibility = exam ? Visibility.Visible : Visibility.Collapsed;
         DurationInput.IsEnabled = mode != "Sprint";
         LevelCountInput.IsEnabled = !isBr;
         DurationInput.Text = mode == "Blitz" ? "5" : "15";

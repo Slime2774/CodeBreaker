@@ -5,7 +5,8 @@ public enum GameMode
     Race = 0,
     Sprint = 1,
     Blitz = 2,
-    BattleRoyale = 3
+    BattleRoyale = 3,
+    Exam = 4
 }
 
 public enum BracketMode

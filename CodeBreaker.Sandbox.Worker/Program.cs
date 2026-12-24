@@ -216,7 +216,7 @@ static SandboxExecutionResult CompileAndRun(SandboxRequest request)
             }
 
             var actualOutput = FormatOutput(rawOutput);
-            var passed = JsonEquals(actualOutput, expectedOutput);
+            var passed = request.CustomRun || JsonEquals(actualOutput, expectedOutput);
 
             outcomes.Add(new TestOutcomeDto(
                 TestIndex: i,
@@ -224,8 +224,11 @@ static SandboxExecutionResult CompileAndRun(SandboxRequest request)
                 IsHidden: isHidden,
                 Input: isHidden ? null : inputJson,
                 ActualOutput: isHidden ? null : actualOutput,
-                ExpectedOutput: isHidden ? null : expectedOutput));
+                ExpectedOutput: isHidden || request.CustomRun ? null : expectedOutput));
         }
+
+        if (request.CustomRun)
+            return new SandboxExecutionResult(true, "CustomOutput", "Выполнено без оценки.", outcomes);
 
         var allPassed = outcomes.All(o => o.Passed);
         return new SandboxExecutionResult(
@@ -328,6 +331,8 @@ static object?[] BindArguments(string jsonInput, ParameterInfo[] parameters)
 
     if (root.ValueKind == JsonValueKind.Array)
     {
+        if (root.GetArrayLength() != parameters.Length)
+            throw new JsonException($"Ожидалось аргументов: {parameters.Length}. Передано: {root.GetArrayLength()}.");
         var idx = 0;
         foreach (var item in root.EnumerateArray())
         {

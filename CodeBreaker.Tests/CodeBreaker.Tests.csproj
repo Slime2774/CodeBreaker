@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Include="../CodeBreaker.Admin/LevelBank.cs" Link="LevelBank.cs" />
   </ItemGroup>
 
   <ItemGroup>

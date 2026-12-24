@@ -34,8 +34,15 @@ public sealed class GameHub(
         if (!Enum.IsDefined(s.Mode) || !Enum.IsDefined(s.BracketMode) ||
             s.Difficulty is not ("Easy" or "Medium" or "Hard" or "Mix"))
             return Failure("Проверьте режим и сложность.");
+        if (s.Mode == GameMode.Exam)
+        {
+            if (s.DurationSec is < 60 or > 2147483640 || s.LevelCount < 1)
+                return Failure("Укажите хотя бы одну задачу и одну минуту.");
+            s = s with { Unlimited = false, EnableFreeze = false, AllowViewOpponentCode = false };
+        }
         int duration = s.Mode switch
         {
+            GameMode.Exam => s.DurationSec,
             GameMode.Sprint => 900,
             GameMode.Blitz => Math.Clamp(s.DurationSec, 180, 300),
             _ => s.DurationSec <= 0 ? 1800 : Math.Min(s.DurationSec, 14400)
@@ -49,6 +56,12 @@ public sealed class GameHub(
             GameMode.Blitz => Math.Clamp(s.LevelCount, 3, 5),
             _ => Math.Max(1, s.LevelCount)
         };
+        if (s.Mode == GameMode.Exam)
+        {
+            if (count > levels.Length)
+                return Failure($"Для этой сложности доступно задач: {levels.Length}. Уменьшите количество.");
+            Random.Shared.Shuffle(levels);
+        }
         var room = roomManager.CreateRoom();
         room.LevelIds = levels.Take(count).ToArray();
         room.DurationSec = duration;
@@ -146,7 +159,8 @@ public sealed class GameHub(
     public Task<LevelDto?> GetCurrentLevel()
     {
         var (room, player) = roomManager.GetByConnectionId(Context.ConnectionId);
-        return Task.FromResult(room == null || player == null ? null :
+        return Task.FromResult(room == null || player == null ||
+            (room.Settings.Mode == GameMode.Exam && (!room.IsMatchRunning || player.Spectating)) ? null :
             levelLoader.GetLevelDto(room.LevelId(player.CurrentLevel)));
     }
 
@@ -198,7 +212,23 @@ public sealed class GameHub(
     public Task<SubmissionResultDto> RunSamples(string code) => Check(code, true);
     public Task<SubmissionResultDto> SubmitCode(string code) => Check(code, false);
 
-    private async Task<SubmissionResultDto> Check(string code, bool samples)
+    public Task<SubmissionResultDto> RunCustom(string code, string input)
+    {
+        if (string.IsNullOrWhiteSpace(input) || Encoding.UTF8.GetByteCount(input) > 8192)
+            return Task.FromResult(Reject("InvalidInput", "Введите аргументы в формате JSON до 8 КБ."));
+        try
+        {
+            using var json = JsonDocument.Parse(input);
+            if (json.RootElement.ValueKind != JsonValueKind.Array) throw new JsonException();
+        }
+        catch (JsonException)
+        {
+            return Task.FromResult(Reject("InvalidInput", "Нужен JSON-массив аргументов, как в примерах."));
+        }
+        return Check(code, true, input);
+    }
+
+    private async Task<SubmissionResultDto> Check(string code, bool samples, string? customInput = null)
     {
         var (room, player) = roomManager.GetByConnectionId(Context.ConnectionId);
         if (room == null || player == null) return Reject("NotInRoom", "Вы не в комнате.");
@@ -226,9 +256,10 @@ public sealed class GameHub(
 
             var level = levelLoader.GetLevelConfig(id);
             if (level == null) return Reject("LevelNotFound", "Уровень не найден.");
-            var request = new SandboxRequest(code, level.MethodSignature, level.ToDto().SampleTests,
+            var request = new SandboxRequest(code, level.MethodSignature,
+                customInput == null ? level.ToDto().SampleTests : [new TestCaseDto(customInput, "null")],
                 samples ? [] : level.HiddenTests.Select(t => new TestCaseDto(t.InputJson, t.ExpectedOutputJson)).ToArray(),
-                level.TimeLimitMs, level.MemoryLimitMb);
+                level.TimeLimitMs, level.MemoryLimitMb, CustomRun: customInput != null);
             var clock = Stopwatch.StartNew();
             SandboxExecutionResult result;
             try { result = await sandboxExecutor.ExecuteAsync(request, Context.ConnectionAborted); }
