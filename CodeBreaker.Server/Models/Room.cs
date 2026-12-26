@@ -8,6 +8,7 @@ public class Room
     public bool Saving { get; set; }
     public MatchEngine Game { get; } = new();
     public string? Host { get; set; }
+    internal Dictionary<int, LevelConfig> TasksById { get; set; } = [];
     public int[] LevelIds { get; set; } = [];
     public int LevelId(int index) => LevelIds.Length == 0 ? index : LevelIds[index - 1];
     public string RoomId { get; }

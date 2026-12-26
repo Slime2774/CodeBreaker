@@ -7,6 +7,10 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__Game: Data Source=/data/game.db
       Sandbox__Mode: Docker
+      TeacherBehindHttpsProxy: "true"
+      TeacherFile: /data/teacher.json
+      LevelsPath: /data/levels.json
+      SeedLevelBank: "true"
       Sandbox__StartupGraceMs: 12000
       Logging__Console__FormatterName: json
       DOCKER_HOST: unix:///run/worker.sock

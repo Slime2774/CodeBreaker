@@ -30,7 +30,7 @@
   <DockPanel Margin="16">
    <DockPanel Width="245" Margin="0,0,16,0">
     <TextBlock DockPanel.Dock="Bottom" x:Name="Location" TextWrapping="Wrap" Foreground="#455D76" Margin="0,12,0,0" FontSize="12"/>
-    <ListBox x:Name="List" SelectionChanged="Selected" DisplayMemberPath="Title" BorderThickness="0" Padding="5">
+    <ListBox Style="{x:Null}" Foreground="#12243F" Background="White" x:Name="List" SelectionChanged="Selected" DisplayMemberPath="Title" BorderThickness="0" Padding="5">
      <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Padding" Value="6,8"/></Style></ListBox.ItemContainerStyle>
     </ListBox>
    </DockPanel>

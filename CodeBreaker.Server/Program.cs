@@ -8,11 +8,24 @@ using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+if (args.Contains("--setup-teacher"))
+{
+    TeacherAccount.Configure(TeacherAccount.FilePath(builder.Configuration));
+    return;
+}
+if (builder.Configuration.GetValue<bool>("SeedLevelBank") &&
+    builder.Configuration["LevelsPath"] is { } bankPath && !File.Exists(bankPath))
+{
+    File.Copy(Path.Combine(builder.Environment.ContentRootPath, "levels.json"), bankPath);
+}
+builder.Services.AddTeacherAccess();
 builder.Services.AddDbContext<CodeBreakerDbContext>(options =>
     options.UseSqlite(builder.Configuration.GetConnectionString("Game") ?? "Data Source=codebreaker.db"));
 
 builder.Services.AddSingleton<IRoomManager, RoomManager>();
-builder.Services.AddSingleton<ILevelLoader, LevelLoader>();
+builder.Services.AddSingleton<LevelLoader>();
+builder.Services.AddSingleton<ILevelLoader>(sp => sp.GetRequiredService<LevelLoader>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<LevelLoader>());
 builder.Services.AddSignalR();
 var sandboxOptions = builder.Configuration
     .GetSection(SandboxOptions.SectionName)
@@ -39,9 +52,11 @@ app.Logger.LogInformation("CodeBreaker {Version} · возврат в матч {
 app.MapGet("/health", () => Results.Ok(new
 {
     status = "ok",
+    levelCount = app.Services.GetRequiredService<ILevelLoader>().TotalLevels,
     version = MatchReturn.Version,
     returnSeconds = MatchReturn.Seconds
 }));
+app.MapTeacherAccess();
 app.MapHub<GameHub>("/gamehub");
 
 app.Run();

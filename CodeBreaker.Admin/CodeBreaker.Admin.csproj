@@ -7,6 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../CodeBreaker.Server/Services/LevelBank.cs" Link="LevelBank.cs" />
     <Compile Include="../CodeBreaker.Server/Models/Level.cs" Link="Level.cs" />
     <ProjectReference Include="../CodeBreaker.Shared/CodeBreaker.Shared.csproj" />
   </ItemGroup>

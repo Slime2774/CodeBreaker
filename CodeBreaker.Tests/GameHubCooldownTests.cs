@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.Extensions.Hosting;
 using CodeBreaker.Server.Data;
 using CodeBreaker.Server.Hubs;
 using CodeBreaker.Server.Models;
@@ -368,9 +370,50 @@ public sealed class GameHubCooldownTests
         Assert.Equal(2, await context.MatchParticipants.CountAsync());
     }
 
+    [Fact]
+    public async Task Reload_PreservesExistingExamAndRejectsBrokenBank()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var host = Host.CreateApplicationBuilder();
+            host.Configuration["LevelsPath"] = path;
+            var executor = new FakeSandboxExecutor();
+            using var loader = new LevelLoader(executor, NullLogger<LevelLoader>.Instance,
+                host.Environment, host.Configuration);
+            var test = new LevelTestCase { InputJson = "[1]", ExpectedOutputJson = "1" };
+            LevelConfig TaskFor(int id) => new()
+            {
+                LevelId = id, Title = $"Task {id}", Description = "Identity", Difficulty = "Easy", Category = "Numbers",
+                MethodSignature = "public int Solve(int x)", StarterCode = "return default;",
+                TargetAlgorithm = "return x;", SampleTests = [test, test], HiddenTests = [test, test, test]
+            };
+            File.WriteAllText(path, JsonSerializer.Serialize(new[] { TaskFor(1) }));
+            await loader.InitializeAsync();
+            var (hub, _) = CreateHub(new RoomManager(), executor, loader);
+            var settings = new RoomSettingsDto(GameMode.Exam, "Easy", 1, 120);
+            var first = await hub.CreateRoomWithSettings("Alice", settings);
+            await hub.StartMatch(first.RoomState!.RoomId);
+
+            File.WriteAllText(path, "[");
+            await Assert.ThrowsAnyAsync<JsonException>(() => loader.InitializeAsync());
+            Assert.Equal(1, Assert.Single(loader.Levels).LevelId);
+
+            File.WriteAllText(path, JsonSerializer.Serialize(new[] { TaskFor(2), TaskFor(3) }));
+            await loader.InitializeAsync();
+            Assert.Equal("Task 1", (await hub.GetCurrentLevel())!.Title);
+            Assert.True((await hub.SubmitCode("return x;")).Success);
+            var manager = new RoomManager();
+            var (other, _) = CreateHub(manager, executor, loader);
+            var second = await other.CreateRoomWithSettings("Bob", settings with { LevelCount = 2 });
+            Assert.Equal(new[] { 2, 3 }, manager.GetRoom(second.RoomState!.RoomId)!.LevelIds.Order());
+        }
+        finally { File.Delete(path); }
+    }
+
     private static (GameHub Hub, MatchTimerService TimerService) CreateHub(
         IRoomManager roomManager,
-        ISandboxExecutor sandboxExecutor)
+        ISandboxExecutor sandboxExecutor, ILevelLoader? loader = null)
     {
         var clients = new FakeHubCallerClients();
         var groups = new FakeGroupManager();
@@ -382,7 +425,7 @@ public sealed class GameHubCooldownTests
         var hub = new GameHub(
             roomManager,
             sandboxExecutor,
-            new FakeLevelLoader(),
+            loader ?? new FakeLevelLoader(),
             timerService,
             new FakeMatchHistoryService(),
             NullLogger<GameHub>.Instance)

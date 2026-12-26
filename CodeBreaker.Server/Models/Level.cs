@@ -34,3 +34,5 @@ public sealed class LevelConfig
         SampleTests.Select(t => new TestCaseDto(t.InputJson, t.ExpectedOutputJson)).ToList()
     );
 }
+
+public sealed record BankSnapshot(Guid Revision, IReadOnlyList<LevelConfig> Levels);
