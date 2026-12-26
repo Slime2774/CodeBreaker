@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <ProjectReference Include="../CodeBreaker.Admin/CodeBreaker.Admin.csproj" />
     <ProjectReference Include="..\CodeBreaker.Shared\CodeBreaker.Shared.csproj" />
   </ItemGroup>
 

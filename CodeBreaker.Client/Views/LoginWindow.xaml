@@ -4,16 +4,23 @@
     xmlns:controls="clr-namespace:CodeBreaker.Client.Controls"
     xmlns:views="clr-namespace:CodeBreaker.Client.Views"
     Style="{StaticResource CodeBreakerWindowStyle}" WindowStartupLocation="CenterScreen"
-    Title="CodeBreaker · Вход" Width="470" Height="466" ResizeMode="NoResize">
+    Title="CodeBreaker · Вход" Width="470" SizeToContent="Height" ResizeMode="NoResize">
     <StackPanel Margin="36">
         <TextBlock Text="CodeBreaker" FontSize="32" FontWeight="Bold"/>
         <TextBlock Text="Соревнования по программированию на C#" Foreground="#93C5FD" Margin="0,3,0,24"/>
         <TextBlock x:Name="BuildInfo" Foreground="#5EEAD4" Margin="0,-14,0,16" FontSize="13"/>
-        <TextBlock Text="Имя игрока"/>
+        <TextBlock x:Name="UserLabel" Text="Имя игрока"/>
         <TextBox x:Name="Nickname" MaxLength="24" Margin="0,6,0,14"/>
         <TextBlock Text="Адрес сервера"/>
         <TextBox x:Name="Address" Text="http://localhost:5000" Margin="0,6,0,14"/>
+        <StackPanel x:Name="TeacherFields" Visibility="Collapsed">
+            <TextBlock Text="Пароль преподавателя"/>
+            <PasswordBox x:Name="Secret" MaxLength="256" Margin="0,6,0,10" Padding="10,8"
+                         Background="#1E293B" Foreground="White" BorderBrush="#475569"/>
+        </StackPanel>
         <Button x:Name="Connect" Content="Войти в лобби" Margin="0,6" IsDefault="True" Click="Login"/>
+        <Button x:Name="SwitchMode" Click="ToggleTeacher" Content="Войти как преподаватель"
+                Background="#334155" Margin="0,0,0,8"/>
         <TextBlock x:Name="Error" TextWrapping="Wrap" Foreground="#FDA4AF"/>
     </StackPanel>
 </Window>

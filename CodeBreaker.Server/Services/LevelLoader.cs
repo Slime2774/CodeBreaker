@@ -1,27 +1,64 @@
 using System.Text.Json;
-using CodeBreaker.Sandbox.Security;
+using CodeBreaker.Admin;
 using CodeBreaker.Server.Models;
 using CodeBreaker.Shared.Contracts;
 using CodeBreaker.Shared.Models;
 
 namespace CodeBreaker.Server.Services;
 
-public sealed class LevelLoader : ILevelLoader
+public sealed class LevelLoader : BackgroundService, ILevelLoader
 {
     private readonly ISandboxExecutor _sandboxExecutor;
     private readonly ILogger<LevelLoader> _logger;
     private readonly string _levelsFilePath;
 
-    private List<LevelConfig> _levels = new();
+    private volatile IReadOnlyList<LevelConfig> _levels = [];
+    private volatile string? _acceptedJson;
+    private readonly SemaphoreSlim _writers = new(1, 1);
+    private Guid _revision;
+
+    public async Task<BankSnapshot> SnapshotAsync(CancellationToken ct)
+    {
+        await _writers.WaitAsync(ct);
+        try { return new(_revision, _levels); }
+        finally { _writers.Release(); }
+    }
+
+    public async Task<BankSnapshot> ChangeAsync(Guid revision, int id, LevelConfig? level, CancellationToken ct)
+    {
+        await _writers.WaitAsync(ct);
+        try
+        {
+            var bank = new LevelBank(_levelsFilePath);
+            if (revision != _revision || bank.Original != _acceptedJson)
+                throw new IOException("Банк изменился.");
+            if (level != null)
+            {
+                if (level.LevelId != id) throw new InvalidDataException("Проверьте номер задачи.");
+                await ValidateLevelAsync(level, ct);
+                ct.ThrowIfCancellationRequested();
+                bank.Save(level);
+            }
+            else
+            {
+                if (!bank.Levels.Any(l => l.LevelId == id)) throw new InvalidDataException("Задача не найдена.");
+                bank.Delete(id);
+            }
+            Publish(bank.Levels, bank.Original);
+            return new(_revision, _levels);
+        }
+        finally { _writers.Release(); }
+    }
+    private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
 
     public LevelLoader(
         ISandboxExecutor sandboxExecutor,
         ILogger<LevelLoader> logger,
-        IHostEnvironment env)
+        IHostEnvironment env, IConfiguration configuration)
     {
         _sandboxExecutor = sandboxExecutor;
         _logger = logger;
-        _levelsFilePath = Path.Combine(env.ContentRootPath, "levels.json");
+        _levelsFilePath = Path.Combine(env.ContentRootPath, configuration["LevelsPath"] ?? "levels.json");
     }
 
     public int TotalLevels => _levels.Count;
@@ -29,37 +66,77 @@ public sealed class LevelLoader : ILevelLoader
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
-        if (!File.Exists(_levelsFilePath))
-            throw new FileNotFoundException($"Файл уровней не найден: {_levelsFilePath}");
-
         var json = await File.ReadAllTextAsync(_levelsFilePath, ct);
-        var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-        var loaded = JsonSerializer.Deserialize<List<LevelConfig>>(json, options)
-                     ?? throw new InvalidOperationException("Не удалось десериализовать levels.json.");
+        await LoadAsync(json, ct);
+    }
 
-        if (loaded.Count == 0)
-            throw new InvalidOperationException("levels.json не содержит ни одного уровня.");
-
-        // Проверка уникальности LevelId и сортировка
-        if (loaded.GroupBy(l => l.LevelId).Any(g => g.Count() > 1))
-            throw new InvalidOperationException("Обнаружены дублирующиеся LevelId в levels.json.");
-
-        _levels = loaded.OrderBy(l => l.LevelId).ToList();
-
-        // Самопроверка каждого уровня на TargetAlgorithm
-        foreach (var level in _levels)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        // Читаем по имени файла, чтобы заметить и File.Replace, и изменения на сетевом томе.
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        string? failed = null;
+        DateTime retryAt = default;
+        while (await timer.WaitForNextTickAsync(stoppingToken))
         {
+            string? json = null;
+            try
+            {
+                json = await File.ReadAllTextAsync(_levelsFilePath, stoppingToken);
+                if (json == _acceptedJson) { failed = null; continue; }
+                if (json == failed && DateTime.UtcNow < retryAt) continue;
+                await _writers.WaitAsync(stoppingToken);
+                try
+                {
+                    if (json != _acceptedJson && json == await File.ReadAllTextAsync(_levelsFilePath, stoppingToken))
+                        await LoadAsync(json, stoppingToken);
+                }
+                finally { _writers.Release(); }
+                failed = null;
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (Exception ex)
+            {
+                if (json != failed || DateTime.UtcNow >= retryAt)
+                {
+                    _logger.LogError(ex, "Банк задач не обновлён. Используется предыдущая версия.");
+                    failed = json;
+                    retryAt = DateTime.UtcNow.AddMinutes(1);
+                }
+            }
+        }
+    }
+
+    private async Task LoadAsync(string json, CancellationToken ct)
+    {
+        var loaded = JsonSerializer.Deserialize<List<LevelConfig>>(json, Options);
+        if (loaded is not { Count: > 0 } || loaded.Any(l => l == null || l.LevelId <= 0) ||
+            loaded.DistinctBy(l => l.LevelId).Count() != loaded.Count)
+            throw new InvalidDataException("Нужен непустой банк с уникальными положительными LevelId.");
+
+        var previous = _levels.ToDictionary(l => l.LevelId);
+        foreach (var level in loaded)
+        {
+            if (previous.TryGetValue(level.LevelId, out var old) &&
+                JsonSerializer.Serialize(old) == JsonSerializer.Serialize(level)) continue;
             await ValidateLevelAsync(level, ct);
         }
 
+        // Пока выполнялись эталоны, преподаватель мог сохранить следующую версию.
+        if (_acceptedJson != null && json != await File.ReadAllTextAsync(_levelsFilePath, ct)) return;
+        Publish(loaded, json);
+    }
+
+    private void Publish(List<LevelConfig> loaded, string json)
+    {
+        _revision = Guid.NewGuid();
+        _levels = loaded.OrderBy(l => l.LevelId).ToArray();
+        _acceptedJson = json;
         _logger.LogInformation("Загружено и проверено уровней: {Count}", _levels.Count);
     }
 
     private async Task ValidateLevelAsync(LevelConfig level, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(level.TargetAlgorithm))
-            throw new InvalidOperationException($"Уровень {level.LevelId}: пустой TargetAlgorithm.");
-
+        LevelBank.Validate(level);
         var request = new SandboxRequest(
             PlayerCode: level.TargetAlgorithm,
             MethodSignature: level.MethodSignature,
@@ -72,7 +149,7 @@ public sealed class LevelLoader : ILevelLoader
         var result = await _sandboxExecutor.ExecuteAsync(request, ct);
         if (!result.Success)
         {
-            throw new InvalidOperationException(
+            throw new InvalidDataException(
                 $"Самопроверка уровня {level.LevelId} ({level.Title}) провалена. " +
                 $"Status={result.Status}, Message={result.Message}");
         }

@@ -18,12 +18,41 @@ public partial class LoginWindow : Window
         Nickname.Focus();
     }
 
+    private bool teacher;
+    private string playerName = "";
+
+    private void ToggleTeacher(object sender, RoutedEventArgs e)
+    {
+        if (!teacher) playerName = Nickname.Text;
+        teacher = !teacher;
+        TeacherFields.Visibility = teacher ? Visibility.Visible : Visibility.Collapsed;
+        UserLabel.Text = teacher ? "Логин преподавателя" : "Имя игрока";
+        Connect.Content = teacher ? "Открыть банк задач" : "Войти в лобби";
+        SwitchMode.Content = teacher ? "Вернуться ко входу игрока" : "Войти как преподаватель";
+        Nickname.MaxLength = teacher ? 64 : 24;
+        Nickname.Text = teacher ? "" : playerName;
+        Secret.Clear();
+        Error.Text = "";
+        Nickname.Focus();
+    }
+
     private async void Login(object sender, RoutedEventArgs e)
     {
-        Connect.IsEnabled = Nickname.IsEnabled = Address.IsEnabled = false;
+        SwitchMode.IsEnabled = Secret.IsEnabled = Connect.IsEnabled = Nickname.IsEnabled = Address.IsEnabled = false;
         Error.Text = "Подключение…";
         try
         {
+            if (teacher)
+            {
+                using var session = new TeacherClient(Address.Text);
+                var snapshot = await session.LoginAsync(Nickname.Text.Trim(), Secret.Password);
+                if (!IsLoaded) return;
+                Secret.Clear();
+                Error.Text = "";
+                new CodeBreaker.Admin.MainWindow(snapshot, session.Address, session.ChangeAsync)
+                    { Owner = this }.ShowDialog();
+                return;
+            }
             var result = await navigation.ValidateAndConnectAsync(Address.Text, Nickname.Text);
             if (!result.Ok) { Error.Text = result.Error; return; }
             await client.ConnectAsync();
@@ -31,6 +60,6 @@ public partial class LoginWindow : Window
             Close();
         }
         catch (Exception ex) { Error.Text = ex.Message; }
-        finally { Connect.IsEnabled = Nickname.IsEnabled = Address.IsEnabled = true; }
+        finally { Secret.Clear(); SwitchMode.IsEnabled = Secret.IsEnabled = Connect.IsEnabled = Nickname.IsEnabled = Address.IsEnabled = true; }
     }
 }

@@ -9,7 +9,7 @@ namespace CodeBreaker.Admin;
 public sealed class LevelBank
 {
     private readonly string path;
-    private string original;
+    public string Original { get; private set; }
     public List<LevelConfig> Levels { get; private set; }
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -21,15 +21,28 @@ public sealed class LevelBank
     public LevelBank(string path)
     {
         this.path = path;
-        original = File.ReadAllText(path);
-        Levels = JsonSerializer.Deserialize<List<LevelConfig>>(original, Options)
+        Original = File.ReadAllText(path);
+        Levels = JsonSerializer.Deserialize<List<LevelConfig>>(Original, Options)
             ?? throw new InvalidDataException("Список задач отсутствует.");
-        if (Levels.Count == 0 || Levels.Select(x => x.LevelId).Distinct().Count() != Levels.Count)
+        if (Levels.Count == 0 || Levels.Any(x => x == null) || Levels.Select(x => x.LevelId).Distinct().Count() != Levels.Count)
             throw new InvalidDataException("Проверьте список задач и уникальность номеров.");
     }
 
     public void Save(LevelConfig level)
     {
+        Validate(level);
+        var updated = Levels.ToList();
+        int index = updated.FindIndex(x => x.LevelId == level.LevelId);
+        if (index < 0) updated.Add(level);
+        else updated[index] = level;
+        Write(updated);
+    }
+
+    public static void Validate(LevelConfig level)
+    {
+        if (level.LevelId <= 0 || level.SampleTests == null || level.HiddenTests == null ||
+            string.IsNullOrWhiteSpace(level.MethodSignature))
+            throw new InvalidDataException("Проверьте номер, сигнатуру и тесты.");
         if (string.IsNullOrWhiteSpace(level.Title) || string.IsNullOrWhiteSpace(level.Description) ||
             string.IsNullOrWhiteSpace(level.Category) || string.IsNullOrWhiteSpace(level.TargetAlgorithm) ||
             string.IsNullOrWhiteSpace(level.StarterCode) || level.Difficulty is not ("Easy" or "Medium" or "Hard"))
@@ -44,6 +57,8 @@ public sealed class LevelBank
         foreach (var test in level.SampleTests.Concat(level.HiddenTests))
         {
             number++;
+            if (test?.InputJson == null || test.ExpectedOutputJson == null)
+                throw new InvalidDataException($"Тест №{number} пуст.");
             try
             {
                 using var input = JsonDocument.Parse(test.InputJson);
@@ -55,11 +70,6 @@ public sealed class LevelBank
                 throw new InvalidDataException($"Тест №{number}. Проверьте массив аргументов и JSON ответа (сначала открытые тесты).");
             }
         }
-        var updated = Levels.ToList();
-        int index = updated.FindIndex(x => x.LevelId == level.LevelId);
-        if (index < 0) updated.Add(level);
-        else updated[index] = level;
-        Write(updated);
     }
 
     public void Delete(int id)
@@ -76,10 +86,10 @@ public sealed class LevelBank
         try
         {
             File.WriteAllText(temp, json);
-            if (File.ReadAllText(path) != original)
+            if (File.ReadAllText(path) != Original)
                 throw new IOException("Файл изменён в другом окне. Откройте редактор заново.");
             File.Replace(temp, path, path + ".bak");
-            original = json;
+            Original = json;
             Levels = updated;
         }
         finally { File.Delete(temp); }

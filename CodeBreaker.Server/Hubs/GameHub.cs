@@ -22,6 +22,9 @@ public sealed class GameHub(
     private const int MaxCodeSizeBytes = 10 * 1024;
     private static readonly TimeSpan SubmitCooldown = TimeSpan.FromSeconds(2);
 
+    private LevelConfig? FindLevel(Room room, int id) =>
+        room.TasksById.Count == 0 ? levelLoader.GetLevelConfig(id) : room.TasksById.GetValueOrDefault(id);
+
     public Task<JoinRoomResponse> CreateRoom(string playerName) => CreateRoomWithSettings(playerName, null);
 
     public async Task<JoinRoomResponse> CreateRoomWithSettings(string playerName, RoomSettingsDto? settings)
@@ -48,7 +51,7 @@ public sealed class GameHub(
             _ => s.DurationSec <= 0 ? 1800 : Math.Min(s.DurationSec, 14400)
         };
         var levels = levelLoader.Levels.Where(l => s.Difficulty == "Mix" || l.Difficulty == s.Difficulty)
-            .Select(l => l.LevelId).ToArray();
+            .ToArray();
         if (levels.Length == 0) return Failure("Нет задач выбранной сложности.");
         int count = s.Mode switch
         {
@@ -63,7 +66,9 @@ public sealed class GameHub(
             Random.Shared.Shuffle(levels);
         }
         var room = roomManager.CreateRoom();
-        room.LevelIds = levels.Take(count).ToArray();
+        var selected = levels.Take(count).ToArray();
+        room.TasksById = selected.ToDictionary(l => l.LevelId);
+        room.LevelIds = selected.Select(l => l.LevelId).ToArray();
         room.DurationSec = duration;
         room.Settings = s with { LevelCount = room.LevelIds.Length, DurationSec = duration };
         matchTimerService.GetOrCreateState(room.RoomId, room.Settings);
@@ -161,7 +166,7 @@ public sealed class GameHub(
         var (room, player) = roomManager.GetByConnectionId(Context.ConnectionId);
         return Task.FromResult(room == null || player == null ||
             (room.Settings.Mode == GameMode.Exam && (!room.IsMatchRunning || player.Spectating)) ? null :
-            levelLoader.GetLevelDto(room.LevelId(player.CurrentLevel)));
+            FindLevel(room, room.LevelId(player.CurrentLevel))?.ToDto());
     }
 
     public async Task LeaveRoom()
@@ -254,7 +259,7 @@ public sealed class GameHub(
                 if (!samples) player.LastSubmitTime = DateTime.UtcNow;
             }
 
-            var level = levelLoader.GetLevelConfig(id);
+            var level = FindLevel(room, id);
             if (level == null) return Reject("LevelNotFound", "Уровень не найден.");
             var request = new SandboxRequest(code, level.MethodSignature,
                 customInput == null ? level.ToDto().SampleTests : [new TestCaseDto(customInput, "null")],
@@ -285,7 +290,7 @@ public sealed class GameHub(
                     finish = room.Game.Finished;
                     if (finish) room.Saving = true;
                     announce = result.Success && !state.IsFrozen(DateTimeOffset.UtcNow);
-                    if (player.CurrentLevel != index) next = levelLoader.GetLevelDto(room.LevelId(player.CurrentLevel));
+                    if (player.CurrentLevel != index) next = FindLevel(room, room.LevelId(player.CurrentLevel))?.ToDto();
                 }
                 try
                 {
