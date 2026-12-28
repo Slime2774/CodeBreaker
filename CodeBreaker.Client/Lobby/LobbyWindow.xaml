@@ -165,7 +165,7 @@
                         <ListView.View>
                             <GridView>
                                 <GridViewColumn Header="Код" DisplayMemberBinding="{Binding RoomId}" Width="76" />
-                                <GridViewColumn Header="Режим" DisplayMemberBinding="{Binding GameMode}" Width="108" />
+                                <GridViewColumn Header="Режим" DisplayMemberBinding="{Binding GameMode}" Width="156" />
                                 <GridViewColumn Header="Сложность" DisplayMemberBinding="{Binding Difficulty}" Width="105" />
                                 <GridViewColumn Header="Игроки" Width="78">
                                     <GridViewColumn.CellTemplate>

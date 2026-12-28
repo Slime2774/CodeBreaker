@@ -17,6 +17,7 @@ public interface IGameHubServer
     Task<SubmissionResultDto> RunSamples(string code);
     Task<SubmissionResultDto> RunCustom(string code, string input);
     Task<LevelDto?> GetCurrentLevel();
+    Task<LevelDto> SelectTask(int matchNumber, int fromId, int position);
     Task<JoinRoomResponse> ResumeRoom(string roomId, string token);
     Task<SolutionDto[]> GetOpponentSolutions(int levelId);
     Task<LeaderDto[]> GetLeaderboard();

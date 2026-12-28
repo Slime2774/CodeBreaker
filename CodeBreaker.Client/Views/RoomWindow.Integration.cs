@@ -64,14 +64,14 @@ public partial class RoomWindow
             state.Bracket?.Count(d => !d.Bronze && d.Round == timer.RoundNumber) == 1
                 ? "ФИНАЛ" : $"Раунд {timer.RoundNumber}";
         var mode = state.Settings.Mode;
-        Badge.Text = !timer.IsRunning ? $"{(mode == GameMode.Exam ? "Экзамен" : mode.ToString())}   ·   {state.Players.Count} игроков   ·   {(state.Finished ? "Матч завершён" : "Ожидание старта")}" :
+        Badge.Text = !timer.IsRunning ? $"{mode.Russian()}   ·   {state.Players.Count} игроков   ·   {(state.Finished ? "Матч завершён" : "Ожидание старта")}" :
             mode switch
             {
                 GameMode.Exam => $"Экзамен   ·   {time}   ·   " + (me?.Spectating == true ? "Преподаватель" : $"Решено {me?.Solved}/{state.TotalLevels}"),
                 GameMode.Blitz => $"Блиц   ·   Раунд {timer.RoundNumber}/{state.TotalLevels}   ·   {time}   ·   {me?.Score} очков   #{rank} {(me?.Spectating == true ? "✓ Сдал" : "")}",
                 GameMode.Sprint => $"Спринт   ·   {time}   ·   Решено {me?.Solved}   +{me?.PenaltySeconds / 60} мин   #{rank}",
                 GameMode.BattleRoyale => $"{stage}   ·   {duel?.Left} / {duel?.Right ?? "проход"}   ·   {time} {(pinned ? "· Наблюдение" : "")}",
-                _ => $"Гонка   ·   Ур. {me?.CurrentLevel}/{state.TotalLevels}   ·   #{rank} из {state.Players.Count}   ·   {time}   ·   Лидер {state.Players.FirstOrDefault()?.Solved}/{state.TotalLevels}"
+                _ => $"Гонка   ·   Решено {me?.Solved}/{state.TotalLevels}   ·   #{rank} из {state.Players.Count}   ·   {time}   ·   Лидер {state.Players.FirstOrDefault()?.Solved}/{state.TotalLevels}"
             };
         ClockBar.Maximum = Math.Max(1, timer.TotalSeconds);
         ClockBar.Value = timer.RemainingSeconds;

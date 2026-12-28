@@ -95,16 +95,16 @@ public partial class LobbyWindow : Window
         if (BracketPanel is null)
             return;
 
-        var mode = GameModeCombo.SelectedItem as string ?? "Race";
-        var isBr = string.Equals(mode, "BattleRoyale", StringComparison.OrdinalIgnoreCase);
+        var mode = GameModeCombo.SelectedItem as string ?? "Гонка";
+        var isBr = string.Equals(mode, "Королевская битва", StringComparison.OrdinalIgnoreCase);
         BracketPanel.Visibility = isBr ? Visibility.Visible : Visibility.Collapsed;
 
         bool exam = mode == "Экзамен";
         AllowOpponentCodeCheck.Visibility = EnableFreezeCheck.Visibility = exam ? Visibility.Collapsed : Visibility.Visible;
         ExamHint.Visibility = exam ? Visibility.Visible : Visibility.Collapsed;
-        DurationInput.IsEnabled = mode != "Sprint";
+        DurationInput.IsEnabled = mode != "Спринт";
         LevelCountInput.IsEnabled = !isBr;
-        DurationInput.Text = mode == "Blitz" ? "5" : "15";
+        DurationInput.Text = mode == "Блиц" ? "5" : "15";
         LevelCountInput.Text = isBr ? "4" : "5";
     }
 
@@ -244,11 +244,11 @@ public partial class LobbyWindow : Window
 
         var form = new LobbyCreateRoomForm
         {
-            GameMode = GameModeCombo.SelectedItem as string ?? "Race",
+            GameMode = GameModeCombo.SelectedItem as string ?? "Гонка",
             Difficulty = DifficultyCombo.SelectedItem as string ?? "Mix",
             LevelCount = levelCount,
             DurationMinutes = durationMinutes,
-            BracketMode = BracketModeCombo.SelectedItem as string ?? "AnyEven",
+            BracketMode = BracketModeCombo.SelectedItem as string ?? "Любое чётное число",
             AllowViewOpponentCode = AllowOpponentCodeCheck.IsChecked == true,
             EnableFreeze = EnableFreezeCheck.IsChecked == true
         };

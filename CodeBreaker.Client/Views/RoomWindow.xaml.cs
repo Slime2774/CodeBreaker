@@ -59,6 +59,8 @@ public partial class RoomWindow : Window
     private void Apply(LevelDto level)
     {
         if (levelId == level.LevelId) return;
+        if (levelId != 0 && state?.Settings.Mode.CanSkip() == true)
+            drafts[levelId] = (code, CustomInput.Text);
         levelId = level.LevelId;
         CustomInput.Text = level.SampleTests.FirstOrDefault()?.InputJson ?? "[]";
         CustomOutput.Clear();
@@ -67,6 +69,11 @@ public partial class RoomWindow : Window
         Signature.Text = level.MethodSignature;
         Examples.Text = string.Join("\n\n", level.SampleTests.Select(t => $"{t.InputJson}  →  {t.ExpectedOutputJson}"));
         code = level.StarterCode;
+        if (drafts.TryGetValue(levelId, out var draft))
+        {
+            code = draft.Code;
+            CustomInput.Text = draft.Input;
+        }
         CodeEditor.SetValue(code);
     }
 
@@ -91,6 +98,7 @@ public partial class RoomWindow : Window
         }
         if (restart && old != null)
         {
+            drafts.Clear();
             levelId = 0;
             podium?.Close();
             ResultMessageText.Text = ResultStatusBadgeText.Text = ResultTestsCounterText.Text = "";
@@ -128,7 +136,7 @@ public partial class RoomWindow : Window
             _ = HideAfterRound(boardVersion);
         }
         var expected = next.LevelIds?.ElementAtOrDefault((Me?.CurrentLevel ?? 1) - 1);
-        if ((expected != levelId && !pinned && !next.Timer.IsBoardFrozen) || levelId == 0 || round)
+        if ((!switching || restart) && ((expected != levelId && !pinned && !next.Timer.IsBoardFrozen) || levelId == 0 || round))
         {
             try
             {
@@ -157,6 +165,7 @@ public partial class RoomWindow : Window
         var enabled = !busy && !completed && hub.IsConnected && levelId > 0 &&
             state?.Timer.IsRunning == true && Me is { Spectating: false, IsFinished: false };
         CustomInput.IsEnabled = CustomButton.IsEnabled = Submit.IsEnabled = Samples.IsEnabled = enabled;
+        RefreshNavigation(enabled);
         CodeEditor.SetReadOnly(!enabled);
     }
 
