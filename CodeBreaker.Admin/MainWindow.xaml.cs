@@ -49,22 +49,104 @@ public partial class MainWindow : Window
         change = save;
         InitializeComponent();
         Location.Text = location;
-        Closing += (_, e) => e.Cancel = saving;
-        Difficulty.ItemsSource = new[] { "Easy", "Medium", "Hard" };
+        Closing += ConfirmClose;
+        Difficulty.ItemsSource = new Dictionary<string, string>
+        {
+            ["Easy"] = "Лёгкая", ["Medium"] = "Средняя", ["Hard"] = "Высокая"
+        };
+        Difficulty.DisplayMemberPath = "Value";
+        Difficulty.SelectedValuePath = "Key";
         List.ItemsSource = snapshot.Levels;
         List.SelectedIndex = 0;
         Notice.Text = change == null ? "Сервер автоматически проверит изменения для новых комнат." : "После сохранения создайте новую комнату.";
     }
 
-    private void Selected(object sender, SelectionChangedEventArgs e)
+    private string original = "";
+    private bool selecting;
+    private bool allowClose;
+
+    private string EditorState() => System.Text.Json.JsonSerializer.Serialize(new
     {
-        if (List.SelectedItem is LevelConfig level) LoadTask(level);
+        Title = TaskTitle.Text, Description = Description.Text, Difficulty.SelectedValue,
+        Category = Category.Text, Signature = Signature.Text, Starter = Starter.Text,
+        Answer = Answer.Text, TimeLimit = TimeLimit.Text, Memory = Memory.Text, rows
+    });
+
+    private MessageBoxResult AskToSave()
+    {
+        if (!Tests.CommitEdit(DataGridEditingUnit.Cell, true) ||
+            !Tests.CommitEdit(DataGridEditingUnit.Row, true)) return MessageBoxResult.Cancel;
+        if (original == "" || original == EditorState()) return MessageBoxResult.No;
+        return MessageBox.Show(this, "Сохранить изменения в задаче? Нажмите «Нет», чтобы их отбросить.",
+            "Банк задач", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
     }
 
-    private void NewTask(object sender, RoutedEventArgs e)
+    private async void ConfirmClose(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        List.SelectedIndex = -1;
-        LoadTask(null);
+        if (allowClose) return;
+        e.Cancel = true;
+        if (saving) return;
+        var answer = AskToSave();
+        if (answer == MessageBoxResult.No) e.Cancel = false;
+        if (answer != MessageBoxResult.Yes || !await SaveAsync()) return;
+        allowClose = true;
+        await Dispatcher.InvokeAsync(Close);
+    }
+
+    private void FilterTasks(object sender, TextChangedEventArgs e)
+    {
+        if (List == null || selecting) return;
+        var query = Search.Text.Trim();
+        selecting = true;
+        try
+        {
+            List.ItemsSource = snapshot.Levels.Where(l =>
+                l.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                l.LevelId.ToString().Contains(query) ||
+                l.StarterCode.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                l.MethodSignature.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+            List.SelectedItem = current;
+        }
+        finally { selecting = false; }
+    }
+
+    private void ShowTask(LevelConfig? level, bool reset = false)
+    {
+        selecting = true;
+        try
+        {
+            if (reset)
+            {
+                Search.Clear();
+                List.ItemsSource = snapshot.Levels;
+            }
+            List.SelectedItem = level;
+            if (level != null) List.ScrollIntoView(level);
+            LoadTask(level);
+            original = EditorState();
+        }
+        finally { selecting = false; }
+    }
+
+    private async void Selected(object sender, SelectionChangedEventArgs e)
+    {
+        if (selecting || saving || List.SelectedItem is not LevelConfig target) return;
+        var answer = AskToSave();
+        if (answer == MessageBoxResult.Cancel || (answer == MessageBoxResult.Yes && !await SaveAsync()))
+        {
+            selecting = true;
+            List.SelectedItem = current != null && List.Items.Contains(current) ? current : null;
+            selecting = false;
+            return;
+        }
+        ShowTask(snapshot.Levels.Single(l => l.LevelId == target.LevelId));
+    }
+
+    private async void NewTask(object sender, RoutedEventArgs e)
+    {
+        var answer = AskToSave();
+        if (answer == MessageBoxResult.Cancel || (answer == MessageBoxResult.Yes && !await SaveAsync())) return;
+        ShowTask(null, true);
         TaskTitle.Focus();
     }
 
@@ -74,7 +156,7 @@ public partial class MainWindow : Window
         DeleteButton.IsEnabled = level != null;
         TaskTitle.Text = level?.Title ?? "";
         Description.Text = level?.Description ?? "";
-        Difficulty.SelectedItem = level?.Difficulty ?? "Easy";
+        Difficulty.SelectedValue = level?.Difficulty ?? "Easy";
         Category.Text = level?.Category ?? "Общие";
         Signature.Text = level?.MethodSignature ?? "public int Solve(int a, int b)";
         Starter.Text = level?.StarterCode ?? "";
@@ -110,14 +192,14 @@ public partial class MainWindow : Window
                 else bank!.Delete(id);
                 snapshot = new(Guid.Empty, bank.Levels);
             }
-            List.ItemsSource = snapshot.Levels;
-            List.SelectedItem = level == null ? snapshot.Levels[0] : snapshot.Levels.Single(l => l.LevelId == id);
-            List.ScrollIntoView(List.SelectedItem);
+            ShowTask(level == null ? snapshot.Levels.FirstOrDefault() : snapshot.Levels.Single(l => l.LevelId == id), true);
         }
         finally { saving = false; IsEnabled = true; }
     }
 
-    private async void SaveTask(object sender, RoutedEventArgs e)
+    private async void SaveTask(object sender, RoutedEventArgs e) => await SaveAsync();
+
+    private async Task<bool> SaveAsync()
     {
         Tests.CommitEdit(DataGridEditingUnit.Cell, true);
         Tests.CommitEdit(DataGridEditingUnit.Row, true);
@@ -132,7 +214,7 @@ public partial class MainWindow : Window
             {
                 LevelId = current?.LevelId ?? checked(snapshot.Levels.Max(x => x.LevelId) + 1),
                 Title = TaskTitle.Text.Trim(), Description = Description.Text.Trim(),
-                Difficulty = Difficulty.SelectedItem as string ?? "", Category = Category.Text.Trim(),
+                Difficulty = Difficulty.SelectedValue as string ?? "", Category = Category.Text.Trim(),
                 Tags = current?.Tags ?? [Category.Text.Trim()],
                 TimeLimitMs = ms, MemoryLimitMb = mb, MethodSignature = signature,
                 TargetAlgorithm = Answer.Text.Trim(), SampleTests = Cases(false), HiddenTests = Cases(true),
@@ -143,8 +225,9 @@ public partial class MainWindow : Window
             await CommitAsync(level.LevelId, level);
             Notice.Text = change == null ? "Задача сохранена. Дождитесь проверки сервером."
                 : "Проверка пройдена. Задача доступна в новых комнатах.";
+            return true;
         }
-        catch (Exception ex) { Notice.Text = ex.Message; }
+        catch (Exception ex) { Notice.Text = ex.Message; return false; }
     }
 
     private async void DeleteTask(object sender, RoutedEventArgs e)

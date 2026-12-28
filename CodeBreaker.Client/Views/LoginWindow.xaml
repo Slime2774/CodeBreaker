@@ -9,6 +9,10 @@
         <TextBlock Text="CodeBreaker" FontSize="32" FontWeight="Bold"/>
         <TextBlock Text="Соревнования по программированию на C#" Foreground="#93C5FD" Margin="0,3,0,24"/>
         <TextBlock x:Name="BuildInfo" Foreground="#5EEAD4" Margin="0,-14,0,16" FontSize="13"/>
+        <UniformGrid x:Name="Roles" Rows="1" Margin="0,0,0,14">
+            <Button x:Name="PlayerRole" Content="Игрок" Click="ToggleTeacher" Margin="0,0,4,0"/>
+            <Button x:Name="SwitchMode" Content="Преподаватель" Click="ToggleTeacher" Background="#334155" Margin="4,0,0,0"/>
+        </UniformGrid>
         <TextBlock x:Name="UserLabel" Text="Имя игрока"/>
         <TextBox x:Name="Nickname" MaxLength="24" Margin="0,6,0,14"/>
         <TextBlock Text="Адрес сервера"/>
@@ -19,8 +23,6 @@
                          Background="#1E293B" Foreground="White" BorderBrush="#475569"/>
         </StackPanel>
         <Button x:Name="Connect" Content="Войти в лобби" Margin="0,6" IsDefault="True" Click="Login"/>
-        <Button x:Name="SwitchMode" Click="ToggleTeacher" Content="Войти как преподаватель"
-                Background="#334155" Margin="0,0,0,8"/>
         <TextBlock x:Name="Error" TextWrapping="Wrap" Foreground="#FDA4AF"/>
     </StackPanel>
 </Window>

@@ -32,7 +32,7 @@ public partial class LobbyWindow : Window
         GameModeCombo.ItemsSource = LobbyCreateRoomForm.GameModes;
         GameModeCombo.SelectedIndex = 0;
 
-        DifficultyCombo.ItemsSource = LobbyCreateRoomForm.Difficulties;
+        DifficultyCombo.ItemsSource = LobbyCreateRoomForm.Difficulties.Select(LobbyCreateRoomForm.Label);
         DifficultyCombo.SelectedIndex = 3; // Mix
 
         BracketModeCombo.ItemsSource = LobbyCreateRoomForm.BracketModes;
@@ -102,8 +102,14 @@ public partial class LobbyWindow : Window
         bool exam = mode == "Экзамен";
         AllowOpponentCodeCheck.Visibility = EnableFreezeCheck.Visibility = exam ? Visibility.Collapsed : Visibility.Visible;
         ExamHint.Visibility = exam ? Visibility.Visible : Visibility.Collapsed;
-        DurationInput.IsEnabled = mode != "Спринт";
-        LevelCountInput.IsEnabled = !isBr;
+        TimePanel.Visibility = mode == "Спринт" ? Visibility.Collapsed : Visibility.Visible;
+        CountPanel.Visibility = isBr ? Visibility.Collapsed : Visibility.Visible;
+        TimeLabel.Text = mode switch
+        {
+            "Гонка" => "Минуты · 0 = без лимита",
+            "Блиц" => "Минут на раунд",
+            _ => "Минуты"
+        };
         DurationInput.Text = mode == "Блиц" ? "5" : "15";
         LevelCountInput.Text = isBr ? "4" : "5";
     }
@@ -144,7 +150,7 @@ public partial class LobbyWindow : Window
     {
         if (OpenRoomsList.SelectedItem is not OpenRoomItem item)
         {
-            StatusText.Text = "Выберите комнату из списка или введите 6-символьный RoomId.";
+            StatusText.Text = "Выберите комнату или введите код из 6 символов.";
             return;
         }
 
@@ -245,7 +251,7 @@ public partial class LobbyWindow : Window
         var form = new LobbyCreateRoomForm
         {
             GameMode = GameModeCombo.SelectedItem as string ?? "Гонка",
-            Difficulty = DifficultyCombo.SelectedItem as string ?? "Mix",
+            Difficulty = DifficultyCombo.SelectedIndex < 0 ? "Mix" : LobbyCreateRoomForm.Difficulties[DifficultyCombo.SelectedIndex],
             LevelCount = levelCount,
             DurationMinutes = durationMinutes,
             BracketMode = BracketModeCombo.SelectedItem as string ?? "Любое чётное число",

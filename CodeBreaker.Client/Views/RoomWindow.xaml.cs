@@ -15,6 +15,7 @@ public partial class RoomWindow : Window
     private ResultsPodiumWindow? podium;
     private int levelId;
     private string code = "";
+    private string initialCode = "", initialInput = "";
     private bool busy, closed, completed;
     private int revision;
 
@@ -60,7 +61,12 @@ public partial class RoomWindow : Window
     {
         if (levelId == level.LevelId) return;
         if (levelId != 0 && state?.Settings.Mode.CanSkip() == true)
-            drafts[levelId] = (code, CustomInput.Text);
+        {
+            if (code.ReplaceLineEndings() == initialCode.ReplaceLineEndings() && CustomInput.Text == initialInput)
+                drafts.Remove(levelId);
+            else
+                drafts[levelId] = (code, CustomInput.Text);
+        }
         levelId = level.LevelId;
         CustomInput.Text = level.SampleTests.FirstOrDefault()?.InputJson ?? "[]";
         CustomOutput.Clear();
@@ -68,7 +74,8 @@ public partial class RoomWindow : Window
         Description.Text = level.Description;
         Signature.Text = level.MethodSignature;
         Examples.Text = string.Join("\n\n", level.SampleTests.Select(t => $"{t.InputJson}  →  {t.ExpectedOutputJson}"));
-        code = level.StarterCode;
+        initialInput = CustomInput.Text;
+        initialCode = code = level.StarterCode;
         if (drafts.TryGetValue(levelId, out var draft))
         {
             code = draft.Code;

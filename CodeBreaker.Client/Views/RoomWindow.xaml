@@ -35,10 +35,10 @@
                             <DockPanel>
                                 <Button x:Name="SkipButton" DockPanel.Dock="Right" Content="Пропустить" Click="SkipTask"
                                         Background="#135E68" Padding="10,6" ToolTip="Перейти к следующей нерешённой задаче без штрафа"/>
-                                <TextBlock x:Name="TaskNumber" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="TaskNumber" TextWrapping="Wrap" VerticalAlignment="Center" FontWeight="SemiBold"/>
                             </DockPanel>
                             <WrapPanel x:Name="TaskNumbers" Margin="0,4"/>
-                            <TextBlock Text="Выберите номер, чтобы вернуться. ✓ — решено" TextWrapping="Wrap" Foreground="#A5B4CF" FontSize="12"/>
+                            <TextBlock Text="Синий — текущая   ·   ✎ черновик   ·   ✓ решено" TextWrapping="Wrap" Foreground="#A5B4CF" FontSize="12"/>
                         </StackPanel>
                         <TextBlock x:Name="TaskTitle" TextWrapping="Wrap" FontSize="20" FontWeight="SemiBold"/>
                         <TextBlock x:Name="Description" TextWrapping="Wrap" Margin="0,14"/>
