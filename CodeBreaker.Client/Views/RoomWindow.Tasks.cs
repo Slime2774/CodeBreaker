@@ -30,20 +30,23 @@ public partial class RoomWindow
             int position = i + 1;
             bool selected = ids[i] == levelId, done = solved.Contains(ids[i]);
             if (selected) current = position;
+            bool draft = !selected && !done && drafts.ContainsKey(ids[i]);
             var button = new Button
             {
-                Content = done ? $"✓ {position}" : position.ToString(),
-                IsEnabled = !selected && !done,
+                Content = done ? $"✓ {position}" : draft ? $"✎ {position}" : position.ToString(),
+                Focusable = !selected && !done,
+                IsHitTestVisible = !selected && !done,
+                Foreground = done || draft ? Brushes.MidnightBlue : Brushes.White,
                 Padding = new Thickness(9, 5, 9, 5),
                 Margin = new Thickness(0, 0, 5, 4),
-                Background = selected ? Brushes.RoyalBlue : done ? Brushes.Teal : Brushes.DarkSlateGray,
+                Background = selected ? Brushes.RoyalBlue : done ? Brushes.Turquoise : draft ? Brushes.Gold : Brushes.DarkSlateGray,
                 ToolTip = done ? "Уже решена" : selected ? "Текущая задача" :
                     drafts.ContainsKey(ids[i]) ? "Вернуться к черновику" : "Открыть задачу"
             };
-            button.Click += async (_, _) => await SwitchTask(position);
+            if (!selected && !done) button.Click += async (_, _) => await SwitchTask(position);
             TaskNumbers.Children.Add(button);
         }
-        TaskNumber.Text = $"Задача {current} из {ids.Count}";
+        TaskNumber.Text = $"Задача {current} из {ids.Count}  ·  Решено {solved.Count}";
         nextPosition = Enumerable.Range(0, ids.Count - 1).Select(i => (current + i) % ids.Count + 1)
             .FirstOrDefault(n => !solved.Contains(ids[n - 1]));
         SkipButton.IsEnabled = current > 0 && nextPosition > 0;

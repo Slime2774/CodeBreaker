@@ -21,34 +21,25 @@ public partial class ResultsPodiumWindow : Window
             Title = "Результаты экзамена";
         }
         state = snapshot;
-        foreach (int i in new[] { 1, 0, 2 }.Where(i => i < state.Players.Count))
-        {
-            var p = state.Players[i];
-            Podium.Children.Add(new Border
-            {
-                Background = new SolidColorBrush(Color.FromRgb(30, 48, 77)),
-                CornerRadius = new(8), Margin = new(5), Height = 130 - 20 * i,
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Child = new TextBlock
-                {
-                    Text = $"#{i + 1}   {p.Name}\n{p.Score} очков", FontSize = 19,
-                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                    TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
-                    Foreground = i switch { 0 => Brushes.Gold, 1 => Brushes.Silver, _ => Brushes.SandyBrown }
-                }
-            });
-        }
-        foreach (var p in state.Players)
+        Results.ItemsSource = state.Players.Select((p, index) =>
         {
             var t = p.ElapsedSeconds + p.PenaltySeconds;
-            Results.Items.Add($"#{Results.Items.Count + 1}   {p.Name}     ·     {t/60:00}:{t%60:00} (штраф {p.PenaltySeconds/60} мин)     ·     попыток {p.Attempts}     ·     решено {p.Solved}     ·     {p.Score} очков");
-        }
-        Level.ItemsSource = state.LevelIds;
+            var penalty = p.PenaltySeconds > 0 ? $" (штраф {p.PenaltySeconds} с)" : "";
+            return new
+            {
+                Player = $"{index + 1}.   {p.Name}",
+                p.Score, p.Solved, p.Attempts,
+                Time = $"{t/60:00}:{t%60:00}{penalty}"
+            };
+        }).ToArray();
+        Level.ItemsSource = state.LevelIds?.Select((id, i) => new { Id = id, Label = $"Задача {i + 1}" }).ToArray();
+        Level.DisplayMemberPath = "Label";
+        Level.SelectedValuePath = "Id";
         Level.SelectedIndex = 0;
         Level.IsEnabled = ViewCode.IsEnabled = state.Settings.AllowViewOpponentCode;
         if (!ViewCode.IsEnabled) Message.Text = "Автор комнаты скрыл решения";
         Rematch.IsEnabled = state.Host == hub.Name;
-        if (!Rematch.IsEnabled) Rematch.Content = "Реванш запускает создатель";
+        if (!Rematch.IsEnabled) Rematch.Content = "Ждём ведущего";
     }
 
     private async void Restart(object sender, RoutedEventArgs e)
@@ -59,7 +50,8 @@ public partial class ResultsPodiumWindow : Window
 
     private async void Solutions(object sender, RoutedEventArgs e)
     {
-        if (Level.SelectedItem is not int id) return;
+        if (Level.SelectedValue is not int id) return;
+        int number = Level.SelectedIndex + 1;
         try
         {
             var solutions = await hub.SolutionsAsync(id);
@@ -67,7 +59,7 @@ public partial class ResultsPodiumWindow : Window
             if (solutions.Length == 0) { Message.Text = "Нет принятых решений других участников."; return; }
             new Window
             {
-                Owner = this, Title = $"Решения · задача {id}", Width = 740, Height = 520,
+                Owner = this, Title = $"Решения · задача {number}", Width = 740, Height = 520,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Content = new TextBox
                 {

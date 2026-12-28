@@ -7,7 +7,10 @@ public sealed record OpenRoomItem(
     int PlayersCount,
     int MaxPlayers,
     string Status,
-    DateTimeOffset? ReturnUntil = null);
+    DateTimeOffset? ReturnUntil = null)
+{
+    public string DifficultyLabel => LobbyCreateRoomForm.Label(Difficulty);
+}
 
 public sealed class LobbyCreateRoomForm
 {
@@ -16,6 +19,15 @@ public sealed class LobbyCreateRoomForm
 
     public static IReadOnlyList<string> Difficulties { get; } =
         ["Easy", "Medium", "Hard", "Mix"];
+
+    public static string Label(string difficulty) => difficulty switch
+    {
+        "Easy" => "Лёгкая",
+        "Medium" => "Средняя",
+        "Hard" => "Высокая",
+        "Mix" => "Смешанная",
+        _ => difficulty
+    };
 
     public static IReadOnlyList<string> BracketModes { get; } =
         ["Любое чётное число", "Только 2, 4, 8 или 16"];

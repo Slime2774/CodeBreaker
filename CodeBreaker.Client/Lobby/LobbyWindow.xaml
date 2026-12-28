@@ -49,7 +49,7 @@
 
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                     <Button x:Name="LeaderboardButton"
-                            Content="Лидерборд и история"
+                            Content="Рейтинг и история"
                             Padding="12,8"
                             Margin="0,0,8,0"
                             Background="#1E1E1E"
@@ -112,7 +112,7 @@
                     </StackPanel>
 
                     <ListView x:Name="OpenRoomsList"
-                              Grid.Row="1"
+                              Grid.Row="1" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                               Background="#0F172A"
                               Foreground="#E6EDF3"
                               BorderBrush="#30363D"
@@ -128,16 +128,13 @@
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListViewItem">
-                                            <Border x:Name="Bd"
+                                            <Border x:Name="Bd" CornerRadius="8" Margin="4,3"
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
                             Padding="{TemplateBinding Padding}"
                             SnapsToDevicePixels="True">
-                                                <GridViewRowPresenter Content="{TemplateBinding Content}"
-                                              Columns="{TemplateBinding GridView.ColumnCollection}"
-                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                              SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}" />
+                                                <ContentPresenter Margin="12,7"/>
                                             </Border>
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
@@ -162,25 +159,22 @@
                                 </Setter>
                             </Style>
                         </ListView.ItemContainerStyle>
-                        <ListView.View>
-                            <GridView>
-                                <GridViewColumn Header="Код" DisplayMemberBinding="{Binding RoomId}" Width="76" />
-                                <GridViewColumn Header="Режим" DisplayMemberBinding="{Binding GameMode}" Width="156" />
-                                <GridViewColumn Header="Сложность" DisplayMemberBinding="{Binding Difficulty}" Width="105" />
-                                <GridViewColumn Header="Игроки" Width="78">
-                                    <GridViewColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <TextBlock>
-                                                <Run Text="{Binding PlayersCount}" />
-                                                <Run Text="/" />
-                                                <Run Text="{Binding MaxPlayers}" />
-                                            </TextBlock>
-                                        </DataTemplate>
-                                    </GridViewColumn.CellTemplate>
-                                </GridViewColumn>
-                                <GridViewColumn Header="Статус" DisplayMemberBinding="{Binding Status}" Width="148" />
-                            </GridView>
-                        </ListView.View>
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#64E5BF"
+                                               Text="{Binding Status}" Margin="8,0,0,0" MaxWidth="130" TextWrapping="Wrap"/>
+                                    <StackPanel>
+                                        <TextBlock FontWeight="SemiBold" TextWrapping="Wrap">
+                                            <Run Text="{Binding GameMode}"/>  ·  <Run Text="{Binding PlayersCount}"/>/<Run Text="{Binding MaxPlayers}"/>
+                                        </TextBlock>
+                                        <TextBlock Foreground="#B8C9E2" Margin="0,4,0,0" TextWrapping="Wrap">
+                                            <Run Text="{Binding RoomId}"/>  ·  <Run Text="{Binding DifficultyLabel, Mode=OneWay}"/>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
                     </ListView>
 
                     <Button x:Name="JoinSelectedButton"
@@ -251,25 +245,25 @@
                                 <ColumnDefinition Width="10" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0">
+                            <StackPanel Grid.Column="0" x:Name="CountPanel">
                                 <TextBlock Text="Уровней / раундов" Foreground="#8B949E" FontSize="12" Margin="0,0,0,4" />
                                 <TextBox x:Name="LevelCountInput" Text="5" Padding="8,6" Background="#1E1E1E" Foreground="#E6EDF3" BorderBrush="#30363D" />
                             </StackPanel>
-                            <StackPanel Grid.Column="2">
-                                <TextBlock Text="Минуты · 0 = ∞ в Гонке" Foreground="#8B949E" FontSize="12" Margin="0,0,0,4" />
+                            <StackPanel Grid.Column="2" x:Name="TimePanel">
+                                <TextBlock x:Name="TimeLabel" Text="Минуты" Foreground="#8B949E" FontSize="12" Margin="0,0,0,4" />
                                 <TextBox x:Name="DurationInput" Text="15" Padding="8,6" Background="#1E1E1E" Foreground="#E6EDF3" BorderBrush="#30363D" />
                             </StackPanel>
                         </Grid>
 
                         <StackPanel x:Name="BracketPanel" Margin="0,0,0,10" Visibility="Collapsed">
-                            <TextBlock Text="Формат сетки Battle Royale" Foreground="#8B949E" FontSize="12" Margin="0,0,0,4" />
+                            <TextBlock Text="Формат турнирной сетки" Foreground="#8B949E" FontSize="12" Margin="0,0,0,4" />
                             <ComboBox x:Name="BracketModeCombo" />
                         </StackPanel>
 
                         <TextBlock x:Name="ExamHint" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#93C5FD"
                             Margin="0,0,0,12" Text="Общий таймер от 1 минуты. В группе вы наблюдаете за участниками. Без участников доступен пробный экзамен."/>
                         <CheckBox x:Name="AllowOpponentCodeCheck"
-                                  Content="Показывать чужой код после уровня / на подиуме"
+                                  Content="Показывать чужой код после уровня / в итогах"
                                   Foreground="#E6EDF3"
                                   Margin="0,0,0,8" />
 
