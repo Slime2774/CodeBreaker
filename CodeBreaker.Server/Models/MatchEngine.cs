@@ -120,7 +120,15 @@ public sealed class MatchEngine
             p.Spectating = true;
             AdvanceBlitzIfSolved(room, state, now);
         }
-        else if (p.CurrentLevel < room.Settings.LevelCount) p.CurrentLevel++;
+        else if (mode.CanSkip() && p.SolvedCount < room.Settings.LevelCount)
+        {
+            // Search cyclically so completing the last position also revisits earlier gaps.
+            int count = room.Settings.LevelCount;
+            p.CurrentLevel = Enumerable.Range(0, count)
+                .Select(offset => (p.CurrentLevel + offset) % count + 1)
+                .First(pos => !p.Solutions.ContainsKey(room.LevelId(pos)));
+        }
+        else if (!mode.CanSkip() && p.CurrentLevel < room.Settings.LevelCount) p.CurrentLevel++;
         else
         {
             p.IsFinished = true;

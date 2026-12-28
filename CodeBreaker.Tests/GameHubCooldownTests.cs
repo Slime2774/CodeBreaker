@@ -411,6 +411,84 @@ public sealed class GameHubCooldownTests
         finally { File.Delete(path); }
     }
 
+    [Theory]
+    [InlineData(GameMode.Race)]
+    [InlineData(GameMode.Exam)]
+    public async Task Skip_SolveLastFourThenReturnToFirst(GameMode mode)
+    {
+        var manager = new RoomManager();
+        var (hub, timer) = CreateHub(manager, new FakeSandboxExecutor(), new FakeLevelLoader(5));
+        var entry = await hub.CreateRoomWithSettings("Alice", new(mode, "Easy", 5, 600));
+        var room = manager.GetRoom(entry.RoomState!.RoomId)!;
+        var me = room.Players["conn-1"];
+        await Assert.ThrowsAsync<HubException>(() => hub.SelectTask(0, room.LevelId(1), 2));
+        await hub.StartMatch(room.RoomId);
+        int match = room.Game.Number, first = room.LevelId(1);
+        var deadline = timer.GetState(room.RoomId)!.EndsAtUtc;
+        await Assert.ThrowsAsync<HubException>(() => hub.SelectTask(match, first, 6));
+        await Assert.ThrowsAsync<HubException>(() => hub.SelectTask(match - 1, first, 2));
+        await hub.SelectTask(match, first, 5);
+        Assert.Equal(first, (await hub.SelectTask(match, room.LevelId(5), 1)).LevelId);
+        await hub.SelectTask(match, first, 2);
+        Assert.Equal(0, me.Attempts);
+        Assert.Equal(0, me.PenaltySeconds);
+        Assert.Equal(0, me.Score);
+        Assert.Equal(deadline, timer.GetState(room.RoomId)!.EndsAtUtc);
+        for (int i = 2; i <= 5; i++)
+        {
+            me.LastSubmitTime = DateTime.MinValue;
+            var result = await hub.SubmitCode("ok");
+            Assert.True(result.Success);
+            Assert.Equal(room.LevelId(i % 5 + 1), result.NextLevel!.LevelId);
+            Assert.False(room.Game.Finished);
+        }
+        Assert.Equal(4, me.SolvedCount);
+        Assert.False(me.IsFinished);
+        await Assert.ThrowsAsync<HubException>(() => hub.SelectTask(match, first, 3));
+        me.LastSubmitTime = DateTime.MinValue;
+        Assert.True((await hub.SubmitCode("ok")).Success);
+        Assert.True(me.IsFinished);
+        Assert.Equal(5, me.Attempts);
+        Assert.Equal(500, me.Score);
+        Assert.Equal(mode == GameMode.Race, room.Game.Finished);
+        await Assert.ThrowsAsync<HubException>(() => hub.SelectTask(match, first, 2));
+    }
+
+    [Theory]
+    [InlineData(GameMode.Blitz)]
+    [InlineData(GameMode.BattleRoyale)]
+    [InlineData(GameMode.Sprint)]
+    public async Task Skip_DisabledInOtherModes(GameMode mode)
+    {
+        var manager = new RoomManager();
+        var (hub, _) = CreateHub(manager, new FakeSandboxExecutor(), new FakeLevelLoader(5));
+        var entry = await hub.CreateRoomWithSettings("Alice", new(mode));
+        var room = manager.GetRoom(entry.RoomState!.RoomId)!;
+        manager.JoinRoom(room.RoomId, "conn-2", "Bob");
+        await hub.StartMatch(room.RoomId);
+        await Assert.ThrowsAsync<HubException>(() => hub.SelectTask(room.Game.Number, room.LevelId(1), 2));
+        Assert.Equal(1, room.Players["conn-1"].CurrentLevel);
+    }
+
+    [Fact]
+    public async Task Skip_ExamRejectsHostAndLateSwitchAndKeepsOtherStudentOnFirstTask()
+    {
+        var manager = new RoomManager();
+        var (hub, timer) = CreateHub(manager, new FakeSandboxExecutor(), new FakeLevelLoader(5));
+        var created = await hub.CreateRoomWithSettings("Teacher", new(GameMode.Exam));
+        var room = manager.GetRoom(created.RoomState!.RoomId)!;
+        manager.JoinRoom(room.RoomId, "b", "Bob");
+        manager.JoinRoom(room.RoomId, "c", "Carol");
+        await hub.StartMatch(room.RoomId);
+        int n = room.Game.Number;
+        await Assert.ThrowsAsync<HubException>(() => hub.SelectTask(n, room.LevelId(1), 2));
+        hub.Context = new FakeHubCallerContext("b");
+        await hub.SelectTask(n, room.LevelId(1), 3);
+        Assert.Equal(1, room.Players["c"].CurrentLevel);
+        timer.GetState(room.RoomId)!.EndsAtUtc = DateTimeOffset.UtcNow.AddSeconds(-1);
+        await Assert.ThrowsAsync<HubException>(() => hub.SelectTask(n, room.LevelId(3), 1));
+    }
+
     private static (GameHub Hub, MatchTimerService TimerService) CreateHub(
         IRoomManager roomManager,
         ISandboxExecutor sandboxExecutor, ILevelLoader? loader = null)
@@ -463,7 +541,7 @@ public sealed class GameHubCooldownTests
         }
     }
 
-    private sealed class FakeLevelLoader : ILevelLoader
+    private sealed class FakeLevelLoader(int count = 1) : ILevelLoader
     {
         private static readonly LevelConfig Level1 = new()
         {
@@ -476,11 +554,13 @@ public sealed class GameHubCooldownTests
             HiddenTests = [new LevelTestCase { InputJson = "[2,2]", ExpectedOutputJson = "4" }]
         };
 
-        public int TotalLevels => 1;
-        public IReadOnlyList<LevelConfig> Levels => [Level1];
+        public int TotalLevels => Levels.Count;
+        public IReadOnlyList<LevelConfig> Levels { get; } = Enumerable.Range(1, count).Select(i =>
+            i == 1 ? Level1 : new LevelConfig { LevelId = i, Difficulty = "Easy", Title = $"Task {i}",
+                SampleTests = Level1.SampleTests, HiddenTests = Level1.HiddenTests }).ToArray();
         public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
-        public LevelConfig? GetLevelConfig(int levelId) => levelId == 1 ? Level1 : null;
-        public LevelDto? GetLevelDto(int levelId) => levelId == 1 ? Level1.ToDto() : null;
+        public LevelConfig? GetLevelConfig(int levelId) => Levels.FirstOrDefault(l => l.LevelId == levelId);
+        public LevelDto? GetLevelDto(int levelId) => GetLevelConfig(levelId)?.ToDto();
     }
 
     private sealed class FakeMatchHistoryService : IMatchHistoryService

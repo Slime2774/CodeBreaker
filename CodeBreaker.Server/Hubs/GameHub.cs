@@ -114,7 +114,7 @@ public sealed class GameHub(
             if (room.Settings.Mode == GameMode.BattleRoyale)
             {
                 if (!MatchEngine.ValidSize(room.Players.Count, room.Settings.BracketMode))
-                    throw new HubException("Нужно чётное число участников 2–16. PowerOfTwoOnly допускает 2, 4, 8 или 16.");
+                    throw new HubException("Нужно чётное число участников 2–16. Сетка без пропусков допускает 2, 4, 8 или 16.");
                 if (room.LevelIds.Length < Math.Ceiling(Math.Log2(room.Players.Count)))
                     throw new HubException("Недостаточно задач для сетки.");
             }
@@ -167,6 +167,36 @@ public sealed class GameHub(
         return Task.FromResult(room == null || player == null ||
             (room.Settings.Mode == GameMode.Exam && (!room.IsMatchRunning || player.Spectating)) ? null :
             FindLevel(room, room.LevelId(player.CurrentLevel))?.ToDto());
+    }
+
+    public async Task<LevelDto> SelectTask(int matchNumber, int fromId, int position)
+    {
+        var (room, player) = roomManager.GetByConnectionId(Context.ConnectionId);
+        if (room == null || player == null || !room.Settings.Mode.CanSkip())
+            throw new HubException("Выбор задачи доступен только в Гонке и Экзамене.");
+        if (!player.SubmitLock.Wait(0)) throw new HubException("Дождитесь окончания проверки.");
+        try
+        {
+            var timer = matchTimerService.GetOrCreateState(room.RoomId, room.Settings);
+            LevelDto task;
+            lock (room)
+            {
+                if (!room.IsMatchRunning || !timer.IsRunning || timer.IsExpired ||
+                    timer.GetRemainingSeconds(DateTimeOffset.UtcNow) == 0 ||
+                    room.Game.Number != matchNumber || player.Spectating || player.IsFinished ||
+                    !room.Players.ContainsKey(Context.ConnectionId) || room.LevelId(player.CurrentLevel) != fromId)
+                    throw new HubException("Сейчас нельзя сменить задачу.");
+                if (position < 1 || position > room.LevelIds.Length)
+                    throw new HubException("Нет такой задачи.");
+                int id = room.LevelId(position);
+                if (player.Solutions.ContainsKey(id)) throw new HubException("Задача уже решена.");
+                task = FindLevel(room, id)?.ToDto() ?? throw new HubException("Задача недоступна.");
+                player.CurrentLevel = position;
+            }
+            await BroadcastRoomState(room);
+            return task;
+        }
+        finally { player.SubmitLock.Release(); }
     }
 
     public async Task LeaveRoom()

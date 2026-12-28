@@ -12,24 +12,24 @@ public sealed record OpenRoomItem(
 public sealed class LobbyCreateRoomForm
 {
     public static IReadOnlyList<string> GameModes { get; } =
-        ["Race", "Sprint", "Blitz", "BattleRoyale", "Экзамен"];
+        ["Гонка", "Спринт", "Блиц", "Королевская битва", "Экзамен"];
 
     public static IReadOnlyList<string> Difficulties { get; } =
         ["Easy", "Medium", "Hard", "Mix"];
 
     public static IReadOnlyList<string> BracketModes { get; } =
-        ["AnyEven", "PowerOfTwoOnly"];
+        ["Любое чётное число", "Только 2, 4, 8 или 16"];
 
-    public string GameMode { get; set; } = "Race";
+    public string GameMode { get; set; } = "Гонка";
     public string Difficulty { get; set; } = "Mix";
     public int LevelCount { get; set; } = 5;
     public int DurationMinutes { get; set; } = 15;
-    public string BracketMode { get; set; } = "AnyEven";
+    public string BracketMode { get; set; } = "Любое чётное число";
     public bool AllowViewOpponentCode { get; set; }
     public bool EnableFreeze { get; set; }
 
     public bool IsBattleRoyale =>
-        string.Equals(GameMode, "BattleRoyale", StringComparison.OrdinalIgnoreCase);
+        string.Equals(GameMode, "Королевская битва", StringComparison.OrdinalIgnoreCase);
 
     public string? Validate()
     {
@@ -40,12 +40,12 @@ public sealed class LobbyCreateRoomForm
                 return "Укажите положительное число минут в допустимом диапазоне.";
             return null;
         }
-        if (GameMode == "Blitz" && (LevelCount is < 3 or > 5 || DurationMinutes is < 3 or > 5))
+        if (GameMode == "Блиц" && (LevelCount is < 3 or > 5 || DurationMinutes is < 3 or > 5))
             return "Для Блица выберите 3–5 раундов по 3–5 минут.";
         if (LevelCount < 1)
             return "Укажите хотя бы одну задачу.";
 
-        if (string.Equals(GameMode, "Sprint", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(GameMode, "Спринт", StringComparison.OrdinalIgnoreCase))
             DurationMinutes = 15;
 
         if (DurationMinutes is < 0 or > 240)

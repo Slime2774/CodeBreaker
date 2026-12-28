@@ -110,7 +110,7 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
         {
             ReturnUnavailable = true;
         }
-        return returning.Concat(rooms).Select(r => new OpenRoomItem(r.RoomId, r.Mode == GameMode.Exam ? "Экзамен" : r.Mode.ToString(), r.Difficulty,
+        return returning.Concat(rooms).Select(r => new OpenRoomItem(r.RoomId, r.Mode.Russian(), r.Difficulty,
             r.PlayersCount, r.MaxPlayers, r.ReturnSeconds.HasValue ? "Можно вернуться" : "Ожидание",
             r.ReturnSeconds is int seconds ? DateTimeOffset.UtcNow.AddSeconds(seconds) : null)).ToArray();
     }
@@ -133,10 +133,10 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
     {
         if (form.Validate() is { } validation) return (false, null, validation);
         await ConnectAsync(ct);
-        var settings = new RoomSettingsDto(form.GameMode == "Экзамен" ? GameMode.Exam : Enum.Parse<GameMode>(form.GameMode), form.Difficulty,
+        var settings = new RoomSettingsDto(Enum.GetValues<GameMode>().Single(m => m.Russian() == form.GameMode), form.Difficulty,
             form.LevelCount, form.DurationMinutes * 60, form.AllowViewOpponentCode,
-            form.EnableFreeze, Enum.Parse<BracketMode>(form.BracketMode),
-            Unlimited: form.GameMode == "Race" && form.DurationMinutes == 0);
+            form.EnableFreeze, form.BracketMode == "Любое чётное число" ? BracketMode.AnyEven : BracketMode.PowerOfTwoOnly,
+            Unlimited: form.GameMode == "Гонка" && form.DurationMinutes == 0);
         var result = await GetConnection().InvokeAsync<JoinRoomResponse>("CreateRoomWithSettings", playerName, settings, ct);
         var error = Remember(result, playerName);
         return (error == null, result.RoomState?.RoomId, error);
@@ -153,6 +153,9 @@ public sealed class GameHubClient : IGameHubLobbyClient, IAsyncDisposable
         GetConnection().InvokeAsync<SubmissionResultDto>("RunCustom", code, input);
     public Task<SubmissionResultDto> SamplesAsync(string code) =>
         GetConnection().InvokeAsync<SubmissionResultDto>("RunSamples", code);
+    public Task<LevelDto> SelectTaskAsync(int match, int fromId, int position) =>
+        GetConnection().InvokeAsync<LevelDto>("SelectTask", match, fromId, position);
+
     public Task<LevelDto?> CurrentAsync() => GetConnection().InvokeAsync<LevelDto?>("GetCurrentLevel");
     public Task<SolutionDto[]> SolutionsAsync(int level) => GetConnection().InvokeAsync<SolutionDto[]>("GetOpponentSolutions", level);
     public Task<LeaderDto[]> LeadersAsync() => GetConnection().InvokeAsync<LeaderDto[]>("GetLeaderboard");

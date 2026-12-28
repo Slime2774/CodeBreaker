@@ -9,6 +9,21 @@ public enum GameMode
     Exam = 4
 }
 
+public static class ModeNames
+{
+    public static string Russian(this GameMode mode) => mode switch
+    {
+        GameMode.Race => "Гонка",
+        GameMode.Sprint => "Спринт",
+        GameMode.Blitz => "Блиц",
+        GameMode.BattleRoyale => "Королевская битва",
+        GameMode.Exam => "Экзамен",
+        _ => "Неизвестный режим"
+    };
+
+    public static bool CanSkip(this GameMode mode) => mode is GameMode.Race or GameMode.Exam;
+}
+
 public enum BracketMode
 {
     AnyEven = 0,
